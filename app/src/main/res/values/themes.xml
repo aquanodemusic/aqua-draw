@@ -1,0 +1,13 @@
+<resources>
+    <style name="Theme.Draw" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorPrimary">@color/aqua</item>
+        <item name="android:colorAccent">@color/aqua</item>
+        <item name="android:colorControlActivated">@color/aqua</item>
+        <item name="android:textColorHighlight">#6633B5F5</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

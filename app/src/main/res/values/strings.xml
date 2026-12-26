@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AquaDraw</string>
+    <string name="import_label">Import into AquaDraw</string>
+</resources>
