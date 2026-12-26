@@ -8,6 +8,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -121,7 +122,7 @@ class StrokeEngine(private val doc: Document) {
         awake = (Runtime.getRuntime().maxMemory() * .4 / (TS * TS * 4L * arrays)).toInt().coerceIn(48, 2000); if (limit > 0) awake = limit
         if (b.tip.stamps) Sprite.prepare(b.tip, b.size)
         if (b.tip == Tip.CRUST) scrapAt = (Fields.hash(argb, 7, 7) and 4095) / 4.0
-        when { b.tip == Tip.CLOUD -> { cloudShades(argb); clouds.begin(dice, Math.round(b.amount * 5).coerceIn(0, 5), b.softness) }; b.tip == Tip.BARK -> { barkShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.GLOSS -> glossShades(argb); b.tip == Tip.LEAVES -> mixShades(argb, 1.15f, 26f); b.tip == Tip.PALM -> { leafShades(argb); palm.begin(dice, Math.round(b.amount * 2), b.size, b.softness) }; b.tip == Tip.WATER -> mixShades(argb, .7f, 21f); b.tip == Tip.HAIR -> { hairShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.WINDOWS -> paneShades(argb); b.tip == Tip.SPARK || b.tip == Tip.BUBBLE -> filmShades(argb); b.tip == Tip.OIL -> { oilShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.CONCRETE -> { stoneShades(argb); blockAt = 0f; blockLong = b.size * (1.05f + .95f * dice.nextFloat()) }; b.tip == Tip.IRON -> { ironShades(argb); blockAt = 0f; blockLong = b.size * (1.2f + 1.1f * dice.nextFloat()) }; b.tip == Tip.CUMULUS -> billowShades(argb); b.tip == Tip.CROWN -> crownShades(argb); b.tip == Tip.FRUIT -> fruitShades(argb); b.tip == Tip.GLOW -> { glowShades(argb); glow.begin(shades, b.amount) }; b.tip.varied -> mixShades(argb, 1f) }
+        when { b.tip == Tip.CLOUD -> { cloudShades(argb); clouds.begin(dice, Math.round(b.amount * 5).coerceIn(0, 5), b.softness) }; b.tip == Tip.BARK -> { barkShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.GLOSS -> glossShades(argb); b.tip == Tip.LEAVES -> mixShades(argb, 1.15f, 26f); b.tip == Tip.PALM -> { leafShades(argb); palm.begin(dice, Math.round(b.amount * 2), b.size, b.softness) }; b.tip == Tip.WATER -> mixShades(argb, .7f, 21f); b.tip == Tip.HAIR -> { hairShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.VEIL -> barkAt = dice.nextFloat() * 512; b.tip == Tip.WINDOWS -> paneShades(argb); b.tip == Tip.SPARK || b.tip == Tip.BUBBLE -> filmShades(argb); b.tip == Tip.OIL -> { oilShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.CONCRETE -> { stoneShades(argb); blockAt = 0f; blockLong = b.size * (1.05f + .95f * dice.nextFloat()) }; b.tip == Tip.IRON -> { ironShades(argb); blockAt = 0f; blockLong = b.size * (1.2f + 1.1f * dice.nextFloat()) }; b.tip == Tip.CUMULUS -> billowShades(argb); b.tip == Tip.CROWN -> crownShades(argb); b.tip == Tip.FRUIT -> fruitShades(argb); b.tip == Tip.GLOW -> { glowShades(argb); glow.begin(shades, b.amount) }; b.tip == Tip.VINE -> mixShades(argb, 1.2f, 26f); b.tip.varied -> mixShades(argb, 1f) }
         n = 0; left = 0f; drawn = false; tilt = 0f; active = true
         work.clear(); skip.clear()
     }
@@ -208,7 +209,7 @@ class StrokeEngine(private val doc: Document) {
             if (palm.empty) palm.grow(lastX, lastY, radius(lastP)); palm.grow(x, y, radius(p))
         } else if (brush.tip == Tip.GLOSS) {
             for (t in turns) gloss(t.x(lastX, lastY), t.y(lastX, lastY), radius(lastP), t.x(x, y), t.y(x, y), radius(p))
-        } else if (brush.tip == Tip.HAIR || brush.tip == Tip.OIL) {
+        } else if (brush.tip == Tip.HAIR || brush.tip == Tip.OIL || brush.tip == Tip.VEIL) {
             if (hypot(x - lastX, y - lastY) < max(.75f, radius(p) * .04f)) return
             sweep(lastX, lastY, radius(lastP), lastP, x, y, radius(p), p)
         } else if (brush.tip == Tip.BRISTLE) {
@@ -370,6 +371,10 @@ class StrokeEngine(private val doc: Document) {
     private fun blendGlow(w: Work, base: IntArray, out: IntArray) { for (y in w.t until w.b) for (i in y * TS + w.l until y * TS + w.r) { val m = max(w.mask[i], w.echo?.get(i) ?: 0f); if (m > 0f) out[i] = glow.on(base[i], glow.paint(m) * opacity, shaped) } }
     /** A leaf, or anything long and pointed: [ux], [uy] is where it points to. */
     private fun leafy(x: Float, y: Float, ux: Float, uy: Float, half: Float, tone: Float, a: Float) { if (half < .5f) return; val ex = half * (abs1(ux) + .5f * abs1(uy)); val ey = half * (abs1(uy) + .5f * abs1(ux)); lay(x, y, ex, ey, a) { px, py, o -> val p = (px * ux + py * uy) / half; val q = (py * ux - px * uy) / half; if (p < -1f || p > 1f) o[0] = 0f else { o[0] = (Coast.leaf(p, q) * half + .5f).coerceIn(0f, 1f); o[1] = tone + (if (q > 0f) -.05f else .05f) } } }
+    /** A broad leaf of a vine with its veins: with [lobes] that of an ivy, else a leaflet of kudzu. */
+    private fun broad(x: Float, y: Float, ux: Float, uy: Float, half: Float, tone: Float, a: Float, lobes: Boolean) { if (half < .5f) return; val e = half * 1.05f
+        lay(x, y, e, e, a) { px, py, o -> val p = (px * ux + py * uy) / half; val q = (py * ux - px * uy) / half; val d = Coast.vine(p, q, lobes); o[0] = (d * half + .5f).coerceIn(0f, 1f)
+            if (o[0] > 0f) { val vein = Coast.veins(p, q, lobes, 1.1f / half); o[1] = tone + (if (q > 0f) -.055f else .055f) + .07f * p - .10f * Weave.step(.14f, 0f, d) + .20f * vein } } }
     private fun abs1(v: Float) = kotlin.math.abs(v)
     /** A round fruit in the sun. */
     private fun ball(x: Float, y: Float, r: Float, tone: Float, a: Float) = lay(x, y, r, r, a) { px, py, o -> val u = px / r; val v = py / r; val l = hypot(u, v); o[0] = ((1 - l) * r + .5f).coerceIn(0f, 1f); if (o[0] > 0f) { val z = sqrt(max(0f, 1 - l * l)); val lit = (-.42f * u - .55f * v + .72f * z).coerceIn(0f, 1f); val back = Weave.step(.55f, 1f, l) * Weave.step(.1f, .9f, u * .5f + v * .8f) * .16f
@@ -433,14 +438,21 @@ class StrokeEngine(private val doc: Document) {
                 one(r * .36f * roll(), r * (.52f + .28f * roll())); if (roll() < .7f) one(r * (.45f + .3f * roll()), r * (.28f + .18f * roll())); if (roll() < .7f) one(r * (.78f + .3f * roll()), r * (.09f + .15f * roll()))
             }
             Tip.VINE -> {
-                // tufts that hold on along the line, and strands that hang down from them
-                fun tuft(cx: Float, cy: Float, half: Float, light: Float) { val lean = (roll() - .5f) * 1.1f; turnedSprite(Sprite.tufts[dice.nextInt(4)], cx, cy, kotlin.math.sin(lean), -kotlin.math.cos(lean), half, a, (light + (roll() - .5f) * .30f).coerceIn(0f, 1f)) }
-                val w = roll() * 6.2832f; val o = r * .5f * sqrt(roll()); val oy = o * kotlin.math.sin(w); tuft(x + o * kotlin.math.cos(w), y + oy, r * (.34f + .30f * roll()), .52f - oy / r * .4f)
-                if (roll() < .12f + brush.amount * .5f) {
-                    val q = roll(); val len = r * (.5f + brush.amount * (.6f + 3.2f * q * q)); var px = x + (roll() - .5f) * r; var py = y + r * .2f; val n = (len / (r * .16f)).toInt().coerceIn(3, 60); val sway = (roll() - .5f) * r * .05f; val thin = max(.5f, r * .014f)
-                    for (i in 1..n) { val nx = px + sway * (1 - i / n.toFloat()) + (roll() - .5f) * r * .05f; val ny = py + len / n; for (t in turns) capsule(t.x(px, py), t.y(px, py), thin, a * .8f, t.x(nx, ny), t.y(nx, ny), thin, a * .8f); px = nx; py = ny
-                        val side = if (i % 2 == 0) 1f else -1f; val lean = side * (1.0f + .7f * roll()); val half = r * (.10f + .05f * roll()) * (1 - .45f * i / n); turnedSprite(Sprite.leaf, px + side * half * .6f, py + half * .35f, kotlin.math.sin(lean), -kotlin.math.cos(lean) * .6f + .5f, half, a, .30f + .45f * roll())
-                        if (roll() < .10f) tuft(px, py, r * .17f, .45f) }
+                // broad leaves that hold on along the line, and strands that hang down from them
+                fun leaf(cx: Float, cy: Float, ux: Float, uy: Float, half: Float, light: Float) {
+                    if (roll() < .55f) { broad(cx, cy, ux, uy, half, light, a, true); return }
+                    // three leaflets on one stalk, the middle one in front
+                    for (e in intArrayOf(-1, 1, 0)) { val w = e * (1.05f + .2f * roll()); val c = kotlin.math.cos(w); val q = kotlin.math.sin(w); val vx = ux * c - uy * q; val vy = ux * q + uy * c; val h = half * (if (e == 0) .74f else .62f); val f = if (e == 0) .42f else .30f; broad(cx + vx * h + (ux * f - ux * .35f) * half, cy + vy * h + (uy * f - uy * .35f) * half, vx, vy, h, light + e * .05f, a, false) }
+                }
+                fun tuft(cx: Float, cy: Float, half: Float, light: Float) { val w = 1.571f + (roll() - .5f) * 3.6f; leaf(cx, cy, kotlin.math.cos(w), kotlin.math.sin(w), half, (light + (roll() - .5f) * .34f).coerceIn(.06f, .94f)) }
+                repeat(3) { val w = roll() * 6.2832f; val o = r * .58f * sqrt(roll()); val oy = o * kotlin.math.sin(w); tuft(x + o * kotlin.math.cos(w), y + oy, r * (.21f + .13f * roll()), .54f - oy / r * .45f) }
+                if (roll() < .10f + brush.amount * .40f) {
+                    val q = roll(); val len = r * (.6f + brush.amount * (.7f + 3.3f * q * q)); var px = x + (roll() - .5f) * r; var py = y + r * .2f; val n = (len / (r * .17f)).toInt().coerceIn(3, 60); val sway = (roll() - .5f) * r * .07f; val phase = roll() * 6.28f; val thin = max(.5f, r * .018f)
+                    fun stem(nx: Float, ny: Float, k: Float) { capsule(px, py, thin * k, a, nx, ny, thin * k, a, .14f); px = nx; py = ny }
+                    for (i in 1..n) { val f = i / n.toFloat(); stem(px + sway * (1 - f) + kotlin.math.sin(phase + i * .8f) * r * .035f, py + len / n, 1f)
+                        val side = if (i % 2 == 0) 1f else -1f; val w = 1.571f - side * (.55f + .55f * roll()); val half = r * (.13f + .07f * roll()) * (1 - .55f * f); val ux = kotlin.math.cos(w); val uy = kotlin.math.sin(w); leaf(px + ux * half * .9f, py + uy * half * .9f, ux, uy, half, .30f + .50f * roll()) }
+                    // and a tendril that curls up at the end
+                    val hand = if (roll() < .5f) 1f else -1f; for (i in 0..13) { val w = 1.571f + hand * i * .46f; val e = r * .055f * (1 - i / 17f); stem(px + kotlin.math.cos(w) * e, py + kotlin.math.sin(w) * e, .75f) }
                 }
             }
             Tip.RIPPLE -> {
@@ -755,8 +767,40 @@ class StrokeEngine(private val doc: Document) {
         val len = hypot(bx - ax, by - ay); if (len < 1e-3f) return
         val ux = (bx - ax) / len; val uy = (by - ay) / len; val turn = if (dirX == 0f && dirY == 0f) 0f else kotlin.math.abs(dirX * uy - dirY * ux)
         val back = min(max(ra, rb) * turn, max(ra, rb)) + .8f; dirX = ux; dirY = uy
-        for (t in turns) { val x0 = t.x(ax, ay); val y0 = t.y(ax, ay); val x1 = t.x(bx, by); val y1 = t.y(bx, by); if (brush.tip == Tip.OIL) oilAt(x0, y0, ra, pa, x1, y1, rb, pb, back, t.hand) else hairAt(x0, y0, ra, pa, x1, y1, rb, pb, back, t.hand) }
+        for (t in turns) { val x0 = t.x(ax, ay); val y0 = t.y(ax, ay); val x1 = t.x(bx, by); val y1 = t.y(bx, by); if (brush.tip == Tip.VEIL) veilAt(x0, y0, ra, pa, x1, y1, rb, pb, back, t.hand) else if (brush.tip == Tip.OIL) oilAt(x0, y0, ra, pa, x1, y1, rb, pb, back, t.hand) else hairAt(x0, y0, ra, pa, x1, y1, rb, pb, back, t.hand) }
         trail += len
+    }
+
+    /** Lifts the brush: it goes on a little and ends in a point on its clear side. */
+    private fun leave() {
+        val ux = dirX; val uy = dirY; if (ux == 0f && uy == 0f || lastP < .08f) return
+        val p = lastP; val l = radius(p) * (1.3f + .8f * p); val x = lastX; val y = lastY; val r = radius(p); val low = min(p, .42f)
+        fun press(t: Float): Float { return if (t < .12f) p + (low - p) * t / .12f else { val u = 1 - (t - .12f) / .88f; low * (.25f * u + .75f * u * u * (3 - 2 * u)) } }
+        for (i in 1..36) { val a = (i - 1) / 36f; val b = i / 36f; sweep(x + ux * l * a, y + uy * l * a, r, press(a), x + ux * l * b, y + uy * l * b, r, press(b)) }
+        // loose hairs flick to the sides and take a few drops with them
+        if (r < 4f) return
+        for (i in 0 until 11) {
+            val t = -.35f + .95f * dice.nextFloat(); val out = i % 4 != 3; val left = if (t < .15f) -.85f else -.85f + 1.45f * Weave.step(.12f, .95f, t); val way = if (out) -1f else 1f
+            // they start inside the stroke, so that nothing hangs in the air
+            val q = if (out) min(.75f, left + .30f + .35f * dice.nextFloat()) else .55f; val lean = (dice.nextFloat() - .30f) * .9f; val c = kotlin.math.cos(lean); val s = kotlin.math.sin(lean); val vx = uy * way * c + ux * s; val vy = -ux * way * c + uy * s
+            val long = r * (if (out) .50f + .55f * dice.nextFloat() else .55f + .25f * dice.nextFloat()); val wide = long * (.14f + .16f * dice.nextFloat()); val bow = (dice.nextFloat() - .3f) * wide * 1.6f; val hazy = 1f + r * .035f; val cx = x + ux * l * t + uy * q * r; val cy = y + uy * l * t - ux * q * r
+            dab(cx, cy, long * 1.15f + 1, .16f + .22f * dice.nextFloat(), true) { px, py -> val f = (px * vx + py * vy) / long; val g = kotlin.math.abs(py * vx - px * vy + bow * f * f); if (f < 0f || f > 1f) 0f else ((wide * (1 - f).pow(.8f) - g) / hazy + .3f).coerceIn(0f, 1f) * Weave.step(0f, .45f, f) }
+        }
+        for (i in 0 until 4) { val t = .1f + .8f * dice.nextFloat(); val q = -.9f + 1.1f * t + .5f * dice.nextFloat() - .3f; val s = max(.7f, r * (.018f + .035f * dice.nextFloat() * dice.nextFloat())); dab(x + ux * l * t + uy * q * r, y + uy * l * t - ux * q * r, s + 1, .22f + .22f * dice.nextFloat(), true) { px, py -> (s - hypot(px, py) + .5f).coerceIn(0f, 1f) } }
+    }
+
+    /** A wide wet brush with little paint: thin veils lie side by side, each with one clear edge. One side of the stroke is clear, too, the other one ends in short hairs. */
+    private fun veilAt(ax: Float, ay: Float, ra: Float, pa: Float, bx: Float, by: Float, rb: Float, pb: Float, back: Float, hand: Float) {
+        val dx = bx - ax; val dy = by - ay; val len = hypot(dx, dy); val ux = dx / len; val uy = dy / len; val rm = max(ra, rb); val ex = rm + back + 1f; val far = 1 / max(brush.size * .5f, 4f); val soft = brush.softness; val much = brush.amount
+        each(floor(min(ax, bx) - ex).toInt(), floor(min(ay, by) - ex).toInt(), ceil(max(ax, bx) + ex).toInt(), ceil(max(ay, by) + ex).toInt()) { w, ox, oy, lx0, ly0, lx1, ly1 ->
+            val m = w.mask
+            for (yy in ly0 until ly1) for (xx in lx0 until lx1) {
+                val px = ox + xx + .5f - ax; val py = oy + yy + .5f - ay; val along = px * ux + py * uy; if (along < -back || along > len + .8f) continue
+                val t = (along / len).coerceIn(0f, 1f); val r = ra + (rb - ra) * t; val side = (px * uy - py * ux) * hand; if (kotlin.math.abs(side) > r + .5f) continue
+                val i = yy * TS + xx; val press = pa + (pb - pa) * t; val c = Dabs.veil(side / max(r, .5f), max(0f, trail + along), r, far, press, soft, much, barkAt); if (c > m[i]) m[i] = c
+            }
+            true
+        }
     }
 
     /** Strands keep their place across the lock and their own tone; the lock is round as a whole, and where the pen lifts it splits into points. */
@@ -1283,7 +1327,7 @@ class StrokeEngine(private val doc: Document) {
     /** Finishes the stroke and returns the undo step, or null when nothing changed. */
     fun end(): Edit? {
         if (!active) return null
-        if (n >= 2) line(x1, y1, p1)
+        if (n >= 2) { line(x1, y1, p1); if (brush.tip == Tip.VEIL && !erase && drawn) leave() }
         else if (n == 1 && !drawn) {
             if (brush.tip == Tip.SMUDGE && !erase) {}
             else if (brush.tip.stamps && brush.tip != Tip.SPRAY && brush.tip != Tip.BLUR) repeat(if (brush.tip == Tip.LEAVES) 1 else if (brush.tip == Tip.CLOUD) 3 else 6) { print(x0, y0, radius(p0), alpha(p0), 0f, -1f) }
@@ -1294,7 +1338,7 @@ class StrokeEngine(private val doc: Document) {
             else if (brush.tip == Tip.IRON) sheet(x0, y0, 1f, 0f, radius(p0), radius(p0) * 1.5f)
             else if (brush.tip == Tip.CONCRETE && brush.form == 1) block(x0, y0, 1f, 0f, radius(p0), radius(p0) * 1.4f)
             else if (brush.tip == Tip.CONCRETE) stone(x0 - .5f, y0, radius(p0), x0 + .5f, y0, radius(p0))
-            else if (brush.tip == Tip.HAIR || brush.tip == Tip.OIL) sweep(x0, y0 - radius(p0) * .8f, radius(p0), p0, x0, y0 + radius(p0) * .8f, radius(p0) * .6f, p0 * .6f)
+            else if (brush.tip == Tip.HAIR || brush.tip == Tip.OIL || brush.tip == Tip.VEIL) { if (brush.tip == Tip.VEIL) trail = brush.size; sweep(x0, y0 - radius(p0) * .8f, radius(p0), p0, x0, y0 + radius(p0) * .8f, radius(p0) * .6f, p0 * .6f) }
             else if (brush.tip == Tip.BRISTLE) bristle(x0 - radius(p0) * .4f, y0, radius(p0), p0, x0 + radius(p0) * .4f, y0, radius(p0), p0)
             else capsule(x0, y0, radius(p0), alpha(p0), x0, y0, radius(p0), alpha(p0))
         }

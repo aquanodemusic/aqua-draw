@@ -418,7 +418,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     private fun drawTail(c: Canvas) {
         val b = active ?: return; val e = engine!!
         if (warping) { for (t in turns) { val x = t.x(toX(nibX, nibY), toY(nibX, nibY)); val y = t.y(toX(nibX, nibY), toY(nibX, nibY)); ring(c, sx(x, y), sy(x, y), b.size * b.curve(nibP) * view.zoom / 2) }; return }
-        val soft = b.erases || b.tip.stamps || b.tip.reworks || b.tip == Tip.BARK || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.IRON || b.tip == Tip.NET || b.tip == Tip.SURF || b.tip.settles
+        val soft = b.erases || b.tip.stamps || b.tip.reworks || b.tip == Tip.BARK || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.IRON || b.tip == Tip.NET || b.tip == Tip.SURF || b.tip == Tip.VEIL || b.tip.settles
         if (b.tip == Tip.MIRROR) turned(c) { p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = Aero.AQUA; p.alpha = 130; val y = shore * view.zoom + oy(); val s = visible(); c.drawLine(s.left * view.zoom + ox(), y, s.right * view.zoom + ox(), y, p); p.alpha = 255 }
         if (!soft && !(snapping && snapDir == null)) {
             p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND

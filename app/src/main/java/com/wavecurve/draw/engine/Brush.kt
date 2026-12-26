@@ -59,7 +59,7 @@ class PressureCurve(vararg pts: Float) {
  * [reworks]: moves or softens paint that is already there instead of adding color.
  */
 enum class Tip(val stamps: Boolean = false, val reworks: Boolean = false) {
-    SOLID, GRAIN, CRAYON, NIB, WATER, CRINKLE, BRISTLE, BARK, GLOSS, PALM, HAIR, OIL, CONCRETE, CRUST, IRON, NET, SURF, WASH, CANVAS, LEAD,
+    SOLID, GRAIN, CRAYON, NIB, WATER, CRINKLE, BRISTLE, BARK, GLOSS, PALM, HAIR, OIL, CONCRETE, CRUST, IRON, NET, SURF, WASH, CANVAS, LEAD, VEIL,
     SPRAY(stamps = true), SPATTER(stamps = true), CLOUD(stamps = true), SCATTER(stamps = true), VINE(stamps = true), GRASS(stamps = true), LEAVES(stamps = true), RIPPLE(stamps = true), WISP(stamps = true), SPARK(stamps = true), BUBBLE(stamps = true), DRIP(stamps = true), WINDOWS(stamps = true), CUMULUS(stamps = true), CROWN(stamps = true), FRUIT(stamps = true),
     LINER(stamps = true), SPRINKLE(stamps = true), STAIN(stamps = true), SPLASH(stamps = true), GLOW(stamps = true),
     BLUR(true, true), SMUDGE(true, true), WARP(true, true), MIRROR(reworks = true), ENHANCE(reworks = true);
@@ -151,6 +151,7 @@ class Brush(
             Brush("marker", "Marker", R.drawable.ic_marker, Tip.SOLID, false, 13f, .42f, .06f, false, .5f, 0f, 0f, .85f, .33f, .92f, .67f, .97f, 1f, 1f),
             Brush("water", "Watercolor", R.drawable.ic_droplet, Tip.WATER, false, 24f, .75f, .55f, false, 1f, 0f, 0f, .35f, .33f, .62f, .67f, .85f, 1f, 1f),
             Brush("wash", "Soft watercolor", R.drawable.ic_wash, Tip.WASH, false, 72f, .9f, .75f, false, 1f, .5f, 0f, .60f, .33f, .78f, .67f, .92f, 1f, 1f),
+            Brush("veil", "Watercolor brush", R.drawable.ic_veil, Tip.VEIL, false, 34f, .25f, .5f, false, 1f, .5f, 0f, .35f, .33f, .72f, .67f, .92f, 1f, 1f),
             Brush("stain", "Water stains", R.drawable.ic_stain, Tip.STAIN, false, 60f, .75f, .15f, false, .3f, .5f, 0f, .30f, .33f, .60f, .67f, .85f, 1f, 1f),
             Brush("splash", "Splashes", R.drawable.ic_splash, Tip.SPLASH, false, 90f, .30f, .5f, false, .3f, .5f, 0f, .40f, .33f, .65f, .67f, .85f, 1f, 1f),
             Brush("bristle", "Dry brush", R.drawable.ic_paintbrush, Tip.BRISTLE, false, 16f, .95f, .08f, false, 1f, 0f, 0f, .55f, .33f, .75f, .67f, .92f, 1f, 1f),
@@ -171,7 +172,7 @@ class Brush(
             Brush("leaves", "Foliage", R.drawable.ic_leaf, Tip.LEAVES, false, 52f, .9f, 0f, false, .3f, 0f, 0f, .35f, .33f, .65f, .67f, .85f, 1f, 1f),
             Brush("crown", "Tree crown", R.drawable.ic_crown, Tip.CROWN, false, 70f, 1f, 0f, false, 1f, .5f, 0f, .35f, .33f, .65f, .67f, .85f, 1f, 1f),
             Brush("fruit", "Fruit", R.drawable.ic_fruit, Tip.FRUIT, false, 60f, 1f, 0f, false, 1f, .5f, 0f, .40f, .33f, .65f, .67f, .85f, 1f, 1f),
-            Brush("vine", "Creepers", R.drawable.ic_vine, Tip.VINE, false, 46f, 1f, 0f, false, .3f, .5f, 0f, .40f, .33f, .65f, .67f, .85f, 1f, 1f),
+            Brush("vine", "Vines", R.drawable.ic_vine, Tip.VINE, false, 46f, 1f, 0f, false, .3f, .5f, 0f, .40f, .33f, .65f, .67f, .85f, 1f, 1f),
             Brush("palm", "Palm leaf", R.drawable.ic_palm, Tip.PALM, false, 84f, 1f, .35f, false, 1f, 0f, 0f, .50f, .33f, .72f, .67f, .90f, 1f, 1f),
             Brush("bark", "Trunk", R.drawable.ic_trunk, Tip.BARK, false, 36f, 1f, .35f, false, 1f, 0f, 0f, .30f, .33f, .62f, .67f, .85f, 1f, 1f),
             Brush("gloss", "Glossy", R.drawable.ic_gloss, Tip.GLOSS, false, 18f, 1f, .4f, false, 1f, 0f, 0f, .35f, .33f, .72f, .67f, .92f, 1f, 1f),

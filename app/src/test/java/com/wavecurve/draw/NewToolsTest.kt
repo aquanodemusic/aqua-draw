@@ -56,15 +56,21 @@ class NewToolsTest {
         assertTrue(Color.red(at(d, 300, 300)) > 90); assertEquals(-1, at(d, 300, 130)); save(Render.region(d, RectF(100f, 100f, 500f, 500f), 400, 400, false), "locked.png")
     }
 
-    /** Soft watercolor, Canvas oil, Liquid liner, Soft pencil, Sprinkles, Water stains, Glow and Splashes. */
-    @Test fun eightPensForWetAndDryPaint() {
-        assertEquals("as many as the readme says", 50, brushes.count { !it.erases })
-        for (id in listOf("wash", "canvas", "liner", "lead", "sprinkle", "stain", "glow", "splash")) for (size in listOf(14f, 150f, 900f)) {
+    /** Watercolor brush, Soft watercolor, Canvas oil, Liquid liner, Soft pencil, Sprinkles, Water stains, Glow and Splashes. */
+    @Test fun ninePensForWetAndDryPaint() {
+        assertEquals("as many as the readme says", 51, brushes.count { !it.erases })
+        for (id in listOf("veil", "wash", "canvas", "liner", "lead", "sprinkle", "stain", "glow", "splash")) for (size in listOf(14f, 150f, 900f)) {
             val d = doc(); val b = brushes.first { it.id == id }; b.reset(1f); b.size = size; val e = StrokeEngine(d); val t = System.nanoTime(); e.begin(d.activeLayer, b, 0xFF1878A8.toInt()); for (i in 0..40) { e.point(200f + i * 15, 300f + 40 * sin(i / 6f), .9f, 0f); if (i % 5 == 0) e.flush() }; val done = e.end(); assertNotNull("$id $size", done); println("PEN $id $size ${(System.nanoTime() - t) / 1000000} ms")
-            val p = Render.region(d, RectF(0f, 0f, 1000f, 600f), 500, 300, true); val px = IntArray(500 * 300).also { p.getPixels(it, 0, 500, 0, 0, 500, 300) }; assertTrue("$id $size shows", px.maxOf { it ushr 24 } > 45); done!!.undo(d); assertEquals("$id is taken back", 0, d.activeLayer.tiles.size); b.reset(1f)
+            val p = Render.region(d, RectF(0f, 0f, 1000f, 600f), 500, 300, true); val px = IntArray(500 * 300).also { p.getPixels(it, 0, 500, 0, 0, 500, 300) }; assertTrue("$id $size shows", px.maxOf { it ushr 24 } > (if (id == "veil") 30 else 45)); done!!.undo(d); assertEquals("$id is taken back", 0, d.activeLayer.tiles.size); b.reset(1f)
         }
         // what the page with the pens shows of them
         val sheet = Bitmap.createBitmap(4 * 320, 2 * 170, Bitmap.Config.ARGB_8888); val c0 = Canvas(sheet); c0.drawColor(0xFFEAF7FF.toInt()); listOf("wash", "canvas", "liner", "lead", "sprinkle", "stain", "glow", "splash").forEachIndexed { i, id -> val b = brushes.first { it.id == id }; b.reset(2.8f); c0.drawBitmap(com.wavecurve.draw.ui.StrokeSample.render(b, 0xFF103A5C.toInt(), 300, 150, 31f), i % 4 * 320f + 10, i / 4 * 170f + 10, null); b.reset(1f) }; save(sheet, "new_pens.png")
+        // the watercolor brush is crisp on one side and soft on the other, goes on a little when it is lifted, and a tap shows, too
+        run { val d = doc(); val b = brushes.first { it.id == "veil" }; b.reset(1f); b.size = 100f; b.opacity = 1f; val e = StrokeEngine(d); e.begin(d.activeLayer, b, Color.BLACK); for (i in 0..30) e.point(200f, 100f + i * 10, .9f, 0f); e.end(); val p = Render.region(d, RectF(0f, 0f, 500f, 600f), 500, 600, true)
+            fun a(x: Int, y: Int) = Color.alpha(p.getPixel(x, y))
+            fun rim(x0: Int, x1: Int) = (min(x0, x1)..max(x0, x1)).count { x -> (200..300).map { a(x, it) }.average() in 12.0..90.0 }
+            assertTrue("${rim(140, 200)} soft, ${rim(200, 260)} clear", rim(140, 200) > rim(200, 260) + 8); assertTrue((150..260).any { a(it, 440) > 20 }); assertTrue("a point", (150..260).count { a(it, 470) > 20 } < 45); assertEquals(0, (100..300).maxOf { a(it, 540) })
+            val u = StrokeEngine(d); u.begin(d.activeLayer, b, Color.BLACK); u.point(400f, 200f, .9f, 0f); assertNotNull(u.end()); assertTrue(Color.alpha(Render.region(d, RectF(0f, 0f, 500f, 600f), 500, 600, true).getPixel(410, 200)) > 60); b.reset(1f) }
         // a glow is darkest at first and then gets brighter with everything that is painted over it, whatever the color
         for (c in listOf(0xFF000000, 0xFF0088B8, 0xFFD83A78)) { val d = doc(); val b = brushes.first { it.id == "glow" }; b.reset(1f); b.size = 90f; val e = StrokeEngine(d); val seen = ArrayList<Int>()
             for (n in 0..11) { e.begin(d.activeLayer, b, c.toInt()); for (i in 0..20) e.point(60f + i * 9, 128f, .9f, 0f); e.end(); val q = Render.region(d, RectF(0f, 0f, 300f, 256f), 300, 256, false).getPixel(150, 128); seen.add(Color.red(q) + Color.green(q) + Color.blue(q)) }

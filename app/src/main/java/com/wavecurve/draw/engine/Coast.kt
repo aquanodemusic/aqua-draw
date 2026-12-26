@@ -19,6 +19,22 @@ internal object Coast {
         }
     }
 
+    /** How far a point lies inside a leaf of a vine that points along [p], from its stalk at -1 to its tip at 1. */
+    fun vine(p: Float, q: Float, lobes: Boolean): Float {
+        val y = abs(q)
+        if (!lobes) { val t = (p + 1) / 2; if (t < 0f || t > 1f) return -1f; val w = .74f * (t * 3.4f).coerceAtMost(1f).pow(.55f) * (1 - t).pow(.72f) * 1.18f; return (min(w, .70f) - y) * .8f }
+        // five lobes around the place where the stalk sits, the middle one the longest
+        val x = p + .42f; val d = hypot(x, y); val a = atan2(y, x); fun lobe(at: Float, long: Float, sharp: Float): Float { val e = abs(a - at) * sharp; return if (e > 1.5f) 0f else long * (1 - .52f * e.pow(.85f)) }
+        return (max(max(lobe(0f, 1.40f, 1.75f), lobe(1.02f, 1.06f, 1.9f)), max(lobe(2.05f, .74f, 1.6f), .40f)) - d) * .75f
+    }
+    /** Its veins, 1 in the middle of one; [thin] is the width of a pixel. */
+    fun veins(p: Float, q: Float, lobes: Boolean, thin: Float): Float {
+        val y = abs(q); val w = max(.028f, thin * .7f); fun line(d: Float) = (1 - d / w).coerceIn(0f, 1f)
+            var v = line(y)
+        if (lobes) { val x = p + .42f; for (at in floatArrayOf(1.02f, 2.05f)) if (x * cos(at) + y * sin(at) > 0f) v = max(v, line(abs(x * sin(at) - y * cos(at))) * .8f) }
+        else if (thin < .10f) { val k = (p - y * .75f) * 3.1f; val f = k - floor(k); v = max(v, line(min(f, 1 - f) / 3.1f) * .55f) }
+        return v
+    }
     /** One leaf of a crown: how much of it covers the point, -1 .. 1 along it and across. */
     fun leaf(p: Float, q: Float): Float { val wide = .50f * (1 - p * p) * (1.15f - .35f * p); return wide - abs(q) }
 

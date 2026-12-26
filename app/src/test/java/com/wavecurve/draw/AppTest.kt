@@ -81,7 +81,7 @@ class AppTest {
         assertTrue(Color.green(colorAt(500f, 300f)) < 80); assertTrue(Color.green(colorAt(500f, 330f)) < 80); assertEquals(-1, colorAt(500f, 400f))
         a.closePanel(); a.toggle("pen") { penPanel(a, it) }; com.wavecurve.draw.ui.StrokeSample.settle(); settle()
         val all = images(a.window.decorView); println("pen panel opened in %.0f ms, %d previews".format(open, all.size))
-        assertEquals(50, all.size); all.forEach { assertNotNull(it.drawable) }
+        assertEquals(51, all.size); all.forEach { assertNotNull(it.drawable) }
         val b = a.brushes.first { it.id == "ink" }; val shown = all.first { (it.tag as String).startsWith("ink ") }
         val now = (shown.drawable as android.graphics.drawable.BitmapDrawable).bitmap
         assertTrue(now.sameAs(com.wavecurve.draw.ui.StrokeSample.render(b, com.wavecurve.draw.ui.Aero.INK, now.width, now.height, com.wavecurve.draw.ui.Aero.d * 11f)))

@@ -12,6 +12,7 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.pow
 
 /**
@@ -34,6 +35,28 @@ internal object Dabs {
         // grains of pigment lie in the hollows, with a little light on their edges
         val lift = Fields.noise(x * .42f + .55f, y * .60f + .75f, 31) - g1; val grain = lift * (.11f + .22f * dark) + (g2 - .5f) * (.07f + .10f * dark)
         return (rim * (.14f + .26f * pool + (broad - .4f) * .14f + dark * (.16f + .62f * much) + grain)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * How much color a wide wet brush leaves: [q] across it, from the soft side (-1) to the clear one (1), and [at] pixels after its start.
+     * [far]: how much of the brush one pixel is, [much]: how strong the streaks are, [seed]: which stroke this is.
+     */
+    fun veil(q0: Float, at: Float, r: Float, far: Float, press: Float, soft: Float, much: Float, seed: Float): Float {
+        // where the brush lifts it gets narrow, and all its hairs run together into a tip near the clear side
+        val full = (press / .42f).coerceIn(0f, 1f); val right = 1f - .30f * (1 - full) * (1 - full); val span = 2f * full - (1 - right) * full; if (span * r < .35f) return 0f
+        val q = 1f - 2f * (right - q0) / span; if (q > 1.05f || q < -1.05f) return 0f
+        val s = at * far; val hair = Fields.noise(q * 15f + seed, s * .55f, 61); val fine = Fields.noise(q * 34f + seed, s * .30f, 62); val left = -1f
+        // short hairs reach out across the stroke on the soft side
+        val cross = Fields.noise(s * 13f + q * 1.5f, seed + 3f, 63); val reach = left + (.02f + .13f * cross + .05f * Fields.noise(s * 1.7f, seed, 64)) * (.4f + 1.2f * soft); val a = step(reach, reach + .06f + 1.0f * soft, q); if (a <= 0f) return 0f
+        val b = ((1 - .07f * Fields.noise(s * .7f, seed + 9, 68) - q) * r * span * .5f * (.9f - .7f * soft - .3f * (1 - full) * soft) + .5f).coerceIn(0f, 1f)
+        // it begins frayed: every tuft sets down a little later than the one beside it
+        val tuft = Fields.noise(q * 3.4f + seed, 7f, 65); val from = -.10f + .75f * tuft * tuft + .26f * hair + .07f * fine; val begin = if (s > 1.4f) 1f else step(from, from + .34f, s)
+        if (begin <= 0f) return 0f
+        // more paint towards the clear side, but not right at it
+        var c = .36f + .40f * step(-.8f, .5f, q) - .16f * step(.66f, .94f, q)
+        for (k in 0..2) { val e = -.45f + .52f * k + .55f * (Fields.noise(s * .16f + k * 40, seed, 66) - .5f) + .03f * (hair - .5f); val wide = .55f; if (q < e) c += much * .24f * step(e - wide, e - .06f, q) * step(e, e - .13f, q) }
+        c += much * (much * ((hair - .5f) * .17f + (fine - .5f) * .10f) + (cross - .5f) * .07f * (1 - step(-.7f, .5f, q))) + (Fields.noise(s * .5f, q * 1.2f + seed, 67) - .5f) * .14f
+        return (c * sqrt(a) * a * b * begin * (.74f + .26f * press)).coerceIn(0f, 1f)
     }
 
     /** Oil on coarse canvas: it lies on the threads that run across and reaches only partly between them. [s]: size of the threads. */

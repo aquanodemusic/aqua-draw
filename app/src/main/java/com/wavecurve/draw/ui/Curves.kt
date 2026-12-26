@@ -112,7 +112,7 @@ object StrokeSample {
         if (brush.tip == com.wavecurve.draw.engine.Tip.VINE) brush.size = h * .5f
         when (brush.tip) { com.wavecurve.draw.engine.Tip.CUMULUS, com.wavecurve.draw.engine.Tip.CROWN, com.wavecurve.draw.engine.Tip.NET -> brush.size = h * .85f; com.wavecurve.draw.engine.Tip.SURF, com.wavecurve.draw.engine.Tip.FRUIT -> brush.size = h * 1.05f; else -> {} }
         if (brush.tip == com.wavecurve.draw.engine.Tip.WINDOWS) brush.size = h * .46f
-        when (brush.tip) { com.wavecurve.draw.engine.Tip.WASH, com.wavecurve.draw.engine.Tip.SPRINKLE, com.wavecurve.draw.engine.Tip.STAIN -> brush.size = h * .8f; com.wavecurve.draw.engine.Tip.SPLASH -> brush.size = h * .75f; com.wavecurve.draw.engine.Tip.CANVAS, com.wavecurve.draw.engine.Tip.GLOW -> brush.size = h * .5f; com.wavecurve.draw.engine.Tip.LINER -> brush.size = h * .3f; else -> {} }
+        when (brush.tip) { com.wavecurve.draw.engine.Tip.WASH, com.wavecurve.draw.engine.Tip.SPRINKLE, com.wavecurve.draw.engine.Tip.STAIN -> brush.size = h * .8f; com.wavecurve.draw.engine.Tip.SPLASH -> brush.size = h * .75f; com.wavecurve.draw.engine.Tip.CANVAS, com.wavecurve.draw.engine.Tip.VEIL, com.wavecurve.draw.engine.Tip.GLOW -> brush.size = h * .5f; com.wavecurve.draw.engine.Tip.LINER -> brush.size = h * .3f; else -> {} }
         if (brush.tip == com.wavecurve.draw.engine.Tip.DRIP) brush.size = h * .62f
         if (brush.tip == com.wavecurve.draw.engine.Tip.BARK) brush.size = h * .42f
         if (brush.tip == com.wavecurve.draw.engine.Tip.GLOSS) brush.size = h * .34f
