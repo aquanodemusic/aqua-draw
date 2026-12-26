@@ -13,6 +13,9 @@ class TileEdit(val layer: Layer, private val other: HashMap<Long, Bitmap?>) : Ed
     override val bytes: Long get() = other.values.count { it != null } * (TS * TS * 4L)
     val keys: Set<Long> get() = other.keys
 
+    /** Takes in an edit of the same layer that came right after this one, so that both are undone at once. */
+    fun join(later: TileEdit) { for ((k, b) in later.other) if (k !in other) other[k] = b }
+
     private fun swap(d: Document) {
         for (k in other.keys.toList()) {
             val now = d.pixels(layer, k)

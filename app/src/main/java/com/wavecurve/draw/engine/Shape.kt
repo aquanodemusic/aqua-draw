@@ -12,7 +12,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Finds the clean shape someone meant with a hand-drawn stroke: a line, an arc, a circle or oval, or a figure with corners. */
-class Shape private constructor(val kind: Kind, private val pts: FloatArray, private val closed: Boolean) {
+class Shape private constructor(val kind: Kind, private val pts: FloatArray, val closed: Boolean) {
     enum class Kind { LINE, ARC, CIRCLE, OVAL, TRIANGLE, SQUARE, RECTANGLE, POLYGON }
 
     private val cx: Float; private val cy: Float

@@ -20,8 +20,8 @@ android {
         applicationId = (findProperty("appId") as String?) ?: "com.wavecurve.aquadraw"
         minSdk = 30
         targetSdk = 36
-        versionCode = 31
-        versionName = "3.7"
+        versionCode = 34
+        versionName = "3.9"
     }
 
     signingConfigs {

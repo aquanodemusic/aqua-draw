@@ -142,7 +142,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     }
 
     fun show(d: Document) {
-        cancelStroke(); floating = null; frame = null; fillSky = null; editSky = false; figure.forget()
+        finishCopies(); cancelStroke(); floating = null; frame = null; fillSky = null; editSky = false; figure.forget()
         doc = d; engine = StrokeEngine(d); piercer = StrokeEngine(d); piercing = false; skyLayer = null; warp = Warp(d); hover = null; shore = Float.NaN
         invalidate(); host.onViewChanged()
     }
@@ -167,7 +167,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         val d = doc ?: return
         tick++
         if (stroking && warping) { warp!!.tick(SystemClock.uptimeMillis()); warp!!.flush() }
-        else if (stroking) {
+        else if (stroking && !spanning) {
             if (shape == null) smoother.idle(SystemClock.uptimeMillis(), feed) else if (reshaped) redraw()
             engine!!.flush(); if (piercing) piercer!!.flush()
         }
@@ -183,10 +183,12 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         }
         if (d.grain) turned(c) { val s = visible(); val z = view.zoom; Render.paper(c, d, z, ox(), oy(), s.left * z + ox(), s.top * z + oy(), s.right * z + ox(), s.bottom * z + oy(), bare) }
         if (bare) c.restore()
-        if (stroking && shape == null) drawTail(c)
+        if (stroking && shape == null && !spanning) drawTail(c)
+        if (stroking && spins) drawCopies(c, doc!!.spiral)
         if (d.pose.on) drawPose(c, d.pose); if (!d.pose.on || !d.pose.solid) figure.sleep()
         drawPerspective(c, d.perspective)
         drawSymmetry(c, d.symmetry)
+        if (d.spiral.on && d.spiral.aims) { val x = sx(d.spiral.x, d.spiral.y); val y = sy(d.spiral.x, d.spiral.y); if (editPoints) bead(c, x, y, dp(11.5f), p, grabbed == 31) else { p.shader = null; p.style = Paint.Style.FILL; p.color = Aero.AQUA; p.alpha = 150; c.drawCircle(x, y, dp(3f), p); p.alpha = 255 } }
         if (editSky && sky.on) drawSky(c, sky)
         if (floating == null && frame == null) d.selection?.let { drawSelection(c, it) }
         drawLasso(c)
@@ -194,7 +196,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         held?.let { if (it is Pose && it.solid) figure.drawHandles(c, it.doll, sx(it.cx, it.cy), sy(it.cx, it.cy), it.unit * view.zoom, it.angle + view.angle) else drawFloating(c, it) }
         frame?.let { r -> scene?.let { b -> p.shader = null; p.alpha = 255; p.isFilterBitmap = true; c.drawBitmap(b, null, RectF(sx(r.left, r.top), sy(r.left, r.top), sx(r.right, r.bottom), sy(r.right, r.bottom)), p) }; drawFrame(c, r) }
         drawPointer(c)
-        if (stroking && (if (warping) warp!!.restless || warp!!.pending else shape == null && smoother.lag > 0.5f)) postInvalidateOnAnimation()
+        if (stroking && !spanning && (if (warping) warp!!.restless || warp!!.pending else shape == null && smoother.lag > 0.5f)) postInvalidateOnAnimation()
     }
 
     private fun drawPiece(c: Canvas, f: Floating) { c.save(); c.translate(ox(), oy()); c.scale(view.zoom, view.zoom); c.concat(f.matrix); f.draw(c); c.restore() }
@@ -296,7 +298,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     private var startX = 0f; private var startY = 0f
 
     private val feed = Smoother.Out { x, y, pr ->
-        nibX = x; nibY = y; nibP = pr
+        nibX = x; nibY = y; nibP = pr; if (spins) { drawn.add(toX(x, y)); drawn.add(toY(x, y)); drawn.add(pr) }
         engine!!.point(toX(x, y), toY(x, y), pr, tilt); if (piercing) piercer!!.point(toX(x, y), toY(x, y), pr, tilt)
     }
 
@@ -310,6 +312,8 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         pressed = 0f; active = b; stroking = true; shape = null; trace.clear(); tracing = false; main.removeCallbacks(still)
         warping = b.tip == Tip.WARP; turns = d.symmetry.turns()
         penX = e.getX(i); penY = e.getY(i); startX = penX; startY = penY
+        spins = d.spiral.on && !b.erases && !b.tip.reworks && b.tip != Tip.MIRROR; spanning = spins && d.spiral.figure; drawn.clear()
+        if (spanning) { firmness.clear(); nibP = pressure(e, i, e.getPressure(i)); firmness.add(nibP); return true }
         if (warping) {
             val pr = pressure(e, i, e.getPressure(i)); nibX = penX; nibY = penY; nibP = pr; snapping = false
             smoother.begin(penX, penY, pr, e.eventTime)
@@ -321,14 +325,14 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
             val y = toY(penX, penY)
             if (d.symmetry.level.isNaN()) { if (shore.isNaN() || shoreSerial != d.history.serial || y < shore) shore = y } else shore = d.symmetry.level
         }
-        engine!!.begin(l, b, color, false, turns, if (b.tip == Tip.MIRROR) shore else d.symmetry.level)
+        engine!!.begin(l, b, if (spins && d.spiral.look == Spiral.Look.LINES) d.spiral.first else color, false, turns, if (b.tip == Tip.MIRROR) shore else d.symmetry.level)
         piercing = b.erases && l.fill != null; if (piercing) piercer!!.begin(d.holesOf(l), b, 0xFF000000.toInt(), false, turns, d.symmetry.level, true)
         tilt = tiltOf(e.getAxisValue(MotionEvent.AXIS_TILT, i))
         snapping = d.perspective.snap && d.perspective.count > 0 && !b.tip.reworks; snapDir = null
         val pr = pressure(e, i, e.getPressure(i))
         nibX = penX; nibY = penY; nibP = pr
         tracing = straightens && !b.erases && !b.tip.reworks && !snapping; if (tracing) { run = 0f; restX = penX; restY = penY; note(penX, penY, pr) }
-        smoother.begin(penX, penY, pr, e.eventTime)
+        smoother.begin(penX, penY, pr, e.eventTime); if (spins) { drawn.add(toX(penX, penY)); drawn.add(toY(penX, penY)); drawn.add(pr) }
         engine!!.point(toX(penX, penY), toY(penX, penY), pr, tilt); if (piercing) piercer!!.point(toX(penX, penY), toY(penX, penY), pr, tilt)
         return true
     }
@@ -351,6 +355,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
     private fun sample(x: Float, y: Float, pr: Float, time: Long) {
         pressed = pr
+        if (spanning) { penX = x; penY = y; if (pr > .02f) firmness.add(pr); return }
         if (warping) {
             // kneading follows the pen directly; the liquid itself is smooth enough
             penX = x; penY = y; nibX = x; nibY = y; nibP = pr; smoother.begin(x, y, pr, time)
@@ -383,12 +388,50 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     private fun endStroke() {
         if (!stroking) return
         if (warping) { stroking = false; warp!!.end()?.let { host.onEdit(it) }; warp!!.settled(); invalidate(); return }
+        if (spanning) {
+            stroking = false; spanning = false; val d = doc!!; invalidate(); if (hypot(penX - startX, penY - startY) < dp(12f)) return
+            firmness.sort(); unfold(span(d.spiral), firmness[firmness.size / 2].coerceAtLeast(.15f), null); return
+        }
         main.removeCallbacks(still); if (shape == null) smoother.end(feed) else if (reshaped) redraw()
-        shape = null; stroking = false
+        val clean = shapeNow.takeIf { shape != null }; shape = null; stroking = false
+        if (spins) {
+            val s = doc!!.spiral; val o = clean?.let { Outline(it.points, it.closed, it.closed && it.kind != Shape.Kind.CIRCLE && it.kind != Shape.Kind.OVAL) } ?: Outline.drawn(drawn)
+            if (o != null) {
+                // under the first line there may be areas, then it is painted once more on top of them
+                val plain = s.look == Spiral.Look.LINES && !s.join && s.haze(0f) == 0f; val e = if (plain) engine!!.end() as? TileEdit else { engine!!.cancel(); null }
+                unfold(o, evenly.takeIf { clean != null } ?: .55f, e); return
+            }
+        }
         val e = engine!!.end(); val holes = if (piercing) piercer!!.end() else null; piercing = false
         if (e != null && holes != null) host.onEdit(Group(listOf(e, holes))) else (e ?: holes)?.let { host.onEdit(it) } ?: host.onNothing(toX(penX, penY), toY(penX, penY))
         if (active?.tip == Tip.MIRROR) shoreSerial = doc!!.history.serial
         invalidate()
+    }
+
+    // -- copies inside each other
+    private var spins = false; private var spanning = false; private val drawn = ArrayList<Float>(); private val firmness = ArrayList<Float>()
+    private var unfolding: Unfolding? = null
+    private fun span(s: Spiral) = s.figure(toX(startX, startY), toY(startX, startY), toX(penX, penY), toY(penX, penY), view.angle)
+
+    private fun unfold(o: Outline, even: Float, begun: TileEdit?) {
+        val d = doc ?: return; val b = active ?: return
+        unfolding = Unfolding(d, d.activeLayer, d.spiral, o, b, color, even, turns, d.symmetry.level, engine!!, begun); busy = true; postOnAnimation(petal); invalidate()
+    }
+    /** As many copies as fit into one picture of the screen, so that one sees them open up. */
+    private val petal = object : Runnable { override fun run() { val u = unfolding ?: return; val t = SystemClock.uptimeMillis(); do u.next() while (!u.done && SystemClock.uptimeMillis() - t < 9); if (u.done) finishCopies() else postOnAnimation(this); invalidate() } }
+
+    /** Paints whatever copies are still missing at once. */
+    fun finishCopies() { val u = unfolding ?: return; unfolding = null; removeCallbacks(petal); while (!u.done) u.next(); busy = false; u.result()?.let { host.onEdit(it) } ?: host.onNothing(toX(penX, penY), toY(penX, penY)); invalidate() }
+
+    private val petals = android.graphics.Path()
+    /** Thin lines that show where the copies will be. */
+    private fun drawCopies(c: Canvas, s: Spiral) {
+        val from = if (spanning) { if (hypot(penX - startX, penY - startY) < dp(6f)) return; span(s) } else shapeNow.takeIf { shape != null }?.let { Outline(it.points, it.closed, it.closed && it.kind != Shape.Kind.CIRCLE && it.kind != Shape.Kind.OVAL) } ?: Outline.drawn(drawn) ?: return
+        val set = s.copies(from, dp(2f) / view.zoom); val o = set.o; val all = set.all; val skip = if (o.corners) 1 else max(1, o.n / 90); val sum = all.size * turns.size; val every = max(1, sum / 400)
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.1f); p.strokeCap = Paint.Cap.ROUND
+        for (k in all.indices) { if (k % every != 0 && k != all.size - 1) continue; val a = all[k]; p.color = s.color(k / max(1, all.size - 1).toFloat())
+            for (t in turns) { petals.rewind(); var i = 0; while (i < o.n) { val wx = t.x(a[i * 2], a[i * 2 + 1]); val wy = t.y(a[i * 2], a[i * 2 + 1]); if (i == 0) petals.moveTo(sx(wx, wy), sy(wx, wy)) else petals.lineTo(sx(wx, wy), sy(wx, wy)); i += skip }; if (o.closed) petals.close(); c.drawPath(petals, p) } }
+        p.style = Paint.Style.FILL
     }
 
     // -- a clean shape instead of the drawn one, once the pen holds still
@@ -408,11 +451,11 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
     private fun redraw() {
         val d = doc ?: return; val b = active ?: return; val e = engine!!; reshaped = false
-        e.cancel(); e.begin(d.activeLayer, b, color, false, turns, d.symmetry.level, again = true)
+        e.cancel(); e.begin(d.activeLayer, b, if (spins && d.spiral.look == Spiral.Look.LINES) d.spiral.first else color, false, turns, d.symmetry.level, again = true)
         shapeNow!!.walk((b.size * b.curve(evenly) * .05f).coerceIn(1f, 10f)) { x, y -> e.point(x, y, evenly, tilt) }
     }
 
-    fun cancelStroke() { main.removeCallbacks(still); shape = null; if (stroking) { stroking = false; if (warping) warp!!.cancel() else { engine!!.cancel(); if (piercing) piercer!!.cancel(); piercing = false }; invalidate() } }
+    fun cancelStroke() { main.removeCallbacks(still); shape = null; if (stroking) { stroking = false; if (spanning) spanning = false else if (warping) warp!!.cancel() else { engine!!.cancel(); if (piercing) piercer!!.cancel(); piercing = false }; invalidate() } }
 
     /** Bridges the gap between finished pixels and the pen so that drawing feels immediate. */
     private fun drawTail(c: Canvas) {
@@ -773,6 +816,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         if (editPoints) {
             val q = doc!!.symmetry
             if (q.on && hypot(sx(q.x, q.y) - e.x, sy(q.x, q.y) - e.y) < dp(34f)) { grabbed = 30; mode = Mode.HANDLE; return }
+            val o = doc!!.spiral; if (o.on && o.aims && hypot(sx(o.x, o.y) - e.x, sy(o.x, o.y) - e.y) < dp(34f)) { grabbed = 31; mode = Mode.HANDLE; return }
             val g = doc!!.perspective
             val i = (0 until g.count).minByOrNull { hypot(sx(g.x[it], g.y[it]) - e.x, sy(g.x[it], g.y[it]) - e.y) }
             if (i != null && hypot(sx(g.x[i], g.y[i]) - e.x, sy(g.x[i], g.y[i]) - e.y) < dp(34f)) { grabbed = 20 + i; mode = Mode.HANDLE; return }
@@ -899,6 +943,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         else if (frame != null) { dragFrame(grabbed, dx, dy); host.onFrameChanged() }
         else if (grabbed >= 40) { pullSky(grabbed, x, y); doc!!.changed = true; if (fillSky != null) host.onFillPulled() }
         else if (grabbed == 30) { val g = doc!!.symmetry; g.x += dx; g.y += dy; if (g.mode == Symmetry.Mode.WATER && doc!!.sky.water) doc!!.sky.shore = g.y; doc!!.changed = true }
+        else if (grabbed == 31) { val g = doc!!.spiral; g.x += dx; g.y += dy; doc!!.changed = true }
         else if (grabbed >= 20) { val g = doc!!.perspective; g.x[grabbed - 20] += dx; g.y[grabbed - 20] += dy; doc!!.changed = true }
         invalidate()
     }

@@ -153,6 +153,7 @@ class Document(val dir: File, var name: String) {
     val view = ViewState()
     val perspective = Perspective()
     val symmetry = Symmetry()
+    val spiral = Spiral()
     var changed = false
     /** To be shown whole when it is opened: it has not been looked at on this screen before. */
     var unseen = false

@@ -2,7 +2,7 @@
 
 AquaDraw is a simple but versatile drawing app for Android 11 and newer with an infinite canvas, so you never reach an edge while you draw. It contains various brushes from ballpoint pens to clouds, grass, foliage, glass and concrete. Image import, Deform brushes, Gradients, Alpha Masks, Lasso Editing, a 3d pose mannequin and randomly generatable 3d scenes give you great creative freedom.
 
-It never collects any data and never connects to the internet - it needs no license and simply works. It saves your drawing while you work, can export any region you like and supports the PSD file format to export all layers. It comes with three example paintings in the gallery accessible in the top left.
+It never collects any data and never connects to the internet - it needs no user licenses and simply works. It saves your drawing while you work, can export any region you like and supports the PSD file format to export all layers. It comes with three example paintings in the gallery accessible in the top left.
 
 <p align="center">
   <img src="examples/brushes.jpg" width="32%" alt="Strokes of several pens above the Pressure page, where a curve sets how wide a pen gets">
@@ -37,7 +37,7 @@ The Pressure page sets how wide a pen is at the lightest touch and at full press
 
 ### A steady hand
 
-The smoother removes the trembling the screen records from minute pentip movements, and it works in three ways. Average evens out the line, Inertia gives the pen weight, and String pulls the line along behind the pen like a thread.
+The smoother removes the trembling the screen records from minute pentip movements, and it works in three ways. Average evens out the line, Inertia gives the pen weight, and String pulls the line along behind the pen like a thread. You can choose one of these at a time.
 
 The switch "Shape recognition" in the smoother panel is off by default. If you turn it on and hold the pen still at the end of a stroke, AquaDraw turns the stroke into a clean line, arc, circle, oval or polygon. You can then resize this shape before you lift the pen.
 
@@ -54,6 +54,8 @@ Fill colors an area up to its outlines, even if these outlines have small openin
 A gradient can fill a single area, have a layer of its own or lie behind the whole drawing as a sky. Eight skies are ready to use, e.g. Morning, Sunset and Night.
 
 ### Lasso
+
+The lasso is arguably the most important tool for drawing, it keeps what you draw inside a boundary, perfect for coloring in patches.
 
 The Lasso selects a part of your drawing, and every pen then stays inside this selection. You can draw the selection freely, as a rectangle or as an oval, or you can use the fourth shape and simply tap an area inside your outlines. A moving dashed line shows you exactly what is selected.
 
@@ -86,6 +88,10 @@ The checkerboard locks the transparency of a layer, so that you can only recolor
 You can draw with one, two or three vanishing points and drag each of them to where you need it. If Snap is on, your strokes follow the perspective lines, which is very useful for buildings and rooms.
 
 AquaDraw can also repeat every stroke on the other side of a mirror line, in four quarters, in a kaleidoscope with 2 to 24 sectors or below a waterline.
+
+### Spiral Drawer 
+
+The Spiral page draws figures that repeat inside themselves. You drag open a rectangle, a polygon with 3 to 12 corners or a circle, or you draw any line by hand, and AquaDraw adds up to 100 copies with the pen you are using. The corners of each copy slide along the sides of the copy before, or each copy is turned by a set angle and made smaller. You choose the color of the first copy and the color of the last copy, and the copies in between form a gradient. Blur start and Blur end work the same way. The copies can be lines, filled areas or both, their corners can be rounded or joined, their lines can get thinner, and they can wander to a point that you place on the canvas. The dice button sets up a new spiral at random. You can use it together with the kaleidoscope by placing a spiral drawer dot on the canvas and then going to the kaleidoscope drawer.
 
 ### Pose mannequin
 

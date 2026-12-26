@@ -587,10 +587,11 @@ fun smoothPanel(a: MainActivity, p: Panel) {
 
 /** Which of the guides is open: vanishing points, mirror, or mannequin. */
 var guide = 0
+internal const val POSE = 3
 
 fun guidesPanel(a: MainActivity, p: Panel) {
-    p.tabs(Segments(a, listOf("Perspective", "Mirror", "Pose"), listOf(R.drawable.ic_perspective, R.drawable.ic_mirror, R.drawable.ic_pose), guide) { guide = it; a.canvas.editPoints = it != 2; a.canvas.editPose = it == 2; a.refreshPanel("perspective") { q -> guidesPanel(a, q) } })
-    when (guide) { 0 -> perspectivePanel(a, p); 1 -> mirrorPanel(a, p); else -> posePanel(a, p) }
+    p.tabs(Segments(a, listOf("Perspective", "Mirror", "Spiral", "Pose"), listOf(R.drawable.ic_perspective, R.drawable.ic_mirror, R.drawable.ic_spiral, R.drawable.ic_pose), guide) { guide = it; swirl = -1; a.canvas.editPoints = it != POSE; a.canvas.editPose = it == POSE; a.refreshPanel("perspective") { q -> guidesPanel(a, q) } })
+    when (guide) { 0 -> perspectivePanel(a, p); 1 -> mirrorPanel(a, p); 2 -> spiralPanel(a, p); else -> posePanel(a, p) }
 }
 
 private var poseScroll = 0
@@ -684,6 +685,42 @@ private fun mirrorPanel(a: MainActivity, p: Panel) {
         p.add(AeroSlider(a, "Sectors", 2f, 24f, g.sectors.toFloat()) { "${it.roundToInt()}" }.apply { onChange = { g.sectors = it.roundToInt(); changed() } }, 10)
         p.add(AeroSwitch(a, "Mirrored", null, g.mirrored) { g.mirrored = it; changed() }, 4)
     }
+}
+
+/** Which of the two colors of the spiral is being chosen, -1 for none. */
+private var swirl = -1
+
+private fun spiralPanel(a: MainActivity, p: Panel) {
+    val d = a.doc ?: return; val g = d.spiral; val look = SpiralView(a, g)
+    fun changed() { d.changed = true; look.invalidate(); a.canvas.invalidate() }
+    fun again() { changed(); a.refreshPanel("perspective") { guidesPanel(a, it) } }
+    fun tool(i: Int, n: String, f: () -> Unit) = p.actions.addView(IconButton(a, i, n, glyph = 20f).apply { setOnClickListener { f() } }, LinearLayout.LayoutParams(dp(44), dp(44)))
+    /** Where the copies wander to starts in the free space above this panel. */
+    fun aim() { g.x = a.canvas.toX(a.canvas.width / 2f, a.canvas.height * .22f); g.y = a.canvas.toY(a.canvas.width / 2f, a.canvas.height * .22f) }
+    if (g.on && g.aims) tool(R.drawable.ic_fit, "Bring the point back into view") { aim(); changed() }
+    tool(R.drawable.ic_dice, "Surprise me") { g.surprise(java.util.Random()); swirl = -1; again() }
+    p.add(Segments(a, listOf("Off", "Freehand", "Rectangle", "Polygon", "Star", "Circle"), listOf(R.drawable.ic_close, R.drawable.ic_signature, R.drawable.ic_sp_square, R.drawable.ic_sp_hexagon, R.drawable.ic_triangle, R.drawable.ic_sp_circle), g.form.ordinal) { g.form = Spiral.Form.entries[it]; again() })
+    if (!g.on) return
+    if (swirl < 0) p.pin(look, dp(92))
+    val two = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }; val orbs = arrayOfNulls<Orb>(2)
+    for ((i, n) in listOf("First", "Last").withIndex()) { orbs[i] = Orb(a, if (i == 0) g.first else g.end, "$n color", 15f).apply { glass = true; isSelected = swirl == i; setOnClickListener { swirl = if (swirl == i) -1 else i; again() } }; two.addView(orbs[i], LinearLayout.LayoutParams(dp(46), dp(46))); two.addView(label(a, n, 14.5f, swirl == i, Aero.INK), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(2); rightMargin = dp(8) }) }
+    two.addView(IconButton(a, R.drawable.ic_mirror, "Swap the two colors", true, 19f).apply { setOnClickListener { val c = g.first; g.first = g.end; g.end = c; again() } }, LinearLayout.LayoutParams(dp(42), dp(44)))
+    two.addView(Segments(a, listOf("Lines", "Areas", "Both"), selected = g.look.ordinal) { g.look = Spiral.Look.entries[it]; changed() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }); p.add(two, 4)
+    if (swirl >= 0) { val i = swirl; p.add(ColorWheel(a, if (i == 0) g.first else g.end) { c, _ -> val q = c or (0xFF shl 24); orbs[i]!!.color = q; if (i == 0) g.first = q else g.end = q; changed() }, 2); return }
+    fun slider(n: String, lo: Float, hi: Float, v: Float, show: (Float) -> String, set: (Float) -> Unit) = AeroSlider(a, n, lo, hi, v, format = show).apply { onChange = { set(it); changed() } }
+    fun degrees(v: Float) = (v * 2).roundToInt() / 2f
+    fun small(v: Float) = Math.round(v * 200) / 200f
+    p.add(Segments(a, listOf("Corners slide", "Turn and shrink"), selected = g.way.ordinal xor 1) { g.way = Spiral.Way.entries[it xor 1]; again() }, 4)
+    val copies = slider("Copies", 1f, Spiral.MOST.toFloat(), g.copies.toFloat(), { "${it.roundToInt()}" }) { g.copies = it.roundToInt() }
+    val all = arrayListOf<View>(copies)
+    if (g.form == Spiral.Form.POLYGON || g.form == Spiral.Form.STAR) all.add(slider("Corners", 3f, 12f, g.corners.toFloat(), { "${it.roundToInt()}" }) { g.corners = it.roundToInt() })
+    if (g.way == Spiral.Way.SLIDE) all.add(slider("Slide", -.5f, .5f, g.step, { "${(small(it) * 1000).roundToInt() / 10f}%" }) { g.step = small(it) })
+    else { all.add(slider("Turn", -45f, 45f, g.turn, { "${degrees(it)}°" }) { g.turn = degrees(it) }); all.add(slider("Last copy", .02f, 1.5f, g.last, ::percent) { g.last = if (abs(it - 1) < .02f) 1f else it }) }
+    if (g.figure && g.form != Spiral.Form.CIRCLE) all.add(slider("Round corners", 0f, 1f, g.round, ::percent) { g.round = it })
+    for (two in all.chunked(2)) p.add(if (two.size == 2) row(a, two[0], two[1], gap = 20) else two[0], 4)
+    p.add(row(a, slider("Blur start", 0f, Spiral.SOFT, g.blur, { "${it.roundToInt()} px" }) { g.blur = it.roundToInt().toFloat() }, slider("Blur end", 0f, Spiral.SOFT, g.blurEnd, { "${it.roundToInt()} px" }) { g.blurEnd = it.roundToInt().toFloat() }, gap = 20), 4)
+    p.add(row(a, AeroSwitch(a, "Join corners", null, g.join) { g.join = it; changed() }, AeroSwitch(a, "Get thinner", null, g.thin) { g.thin = it; changed() }, gap = 20), 2)
+    p.add(AeroSwitch(a, "Wander to a point", null, g.aims) { g.aims = it; if (it) aim(); again() }, 0)
 }
 
 private fun perspectivePanel(a: MainActivity, p: Panel) {

@@ -281,7 +281,8 @@ class Panel(c: Context, title: String, maxHeight: Int, onClose: () -> Unit) : Li
     val body = LinearLayout(c).apply { orientation = VERTICAL; setPadding(dp(18), dp(2), dp(18), dp(16)) }
     val actions = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
     val titleView = label(c, title, 18f, true)
-    private val limit = maxHeight
+    private val limit get() = most - pinnedHeight
+    private val most = maxHeight; private var pinned: View? = null; private var pinnedHeight = 0
     private val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(8), dp(8), dp(4)) }
     private var tabs: View? = null
 
@@ -290,6 +291,13 @@ class Panel(c: Context, title: String, maxHeight: Int, onClose: () -> Unit) : Li
         tabs?.let { head.removeView(it) }; tabs = v
         titleView.visibility = if (v == null) VISIBLE else GONE
         if (v != null) head.addView(v, 0, LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+    }
+
+    /** Keeps a view in sight above the scrolling content. Where there is little height, it scrolls with the rest. */
+    fun pin(v: View?, height: Int = 0) {
+        pinned?.let { removeView(it) }; pinned = null; pinnedHeight = 0; if (v == null) return
+        if (most < dp(300)) { add(v, 6, height); return }
+        pinned = v; pinnedHeight = height + dp(8); addView(v, 1, LayoutParams(MATCH_PARENT, height).apply { leftMargin = dp(18); rightMargin = dp(18); topMargin = dp(2); bottomMargin = dp(6) })
     }
 
     init {

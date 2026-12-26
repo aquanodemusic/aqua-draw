@@ -317,3 +317,30 @@ class CurveChip(c: Context, name: String, private val curve: PressureCurve) : Vi
         p.color = Aero.INK; c.drawPath(path, p)
     }
 }
+
+/** Shows what a figure turns into when it is repeated inside itself. */
+@SuppressLint("ViewConstructor")
+class SpiralView(c: Context, private val s: com.wavecurve.draw.engine.Spiral) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }; private val back = FieldBack()
+    /** How small this picture is compared to a figure on the canvas. */
+    private val SMALL = .3f
+    init { contentDescription = "Preview of the copies"; setLayerType(LAYER_TYPE_SOFTWARE, null) }
+    override fun onDraw(c: Canvas) {
+        back.setBounds(0, 0, width, height); back.draw(c); val r = height * .43f; val mx = width / 2f; val my = height / 2f
+        val from = when (s.form) {
+            com.wavecurve.draw.engine.Spiral.Form.RECTANGLE -> s.figure(mx - r * 1.35f, my - r, mx + r * 1.35f, my + r)
+            com.wavecurve.draw.engine.Spiral.Form.FREE -> { val t = ArrayList<Float>(); for (i in 0..120) { val w = i / 120f * 6.2832f; val q = r * (.80f + .20f * sin(w * 3 + .6f) + .07f * sin(w * 2)); t.add(mx + q * 1.25f * kotlin.math.cos(w)); t.add(my + q * sin(w)); t.add(.6f) }; com.wavecurve.draw.engine.Outline.drawn(t)!! }
+            else -> s.figure(mx, my, mx, my - r)
+        }
+        // the point it wanders to lies on the canvas; here it only hints at it
+        val x = s.x; val y = s.y; s.x = mx + r * .55f; s.y = my - r * .3f; val set = s.copies(from, dp(1f)); val o = set.o; val all = set.all; s.x = x; s.y = y; fun t(k: Int) = k / maxOf(1, all.size - 1).toFloat()
+        fun soften(k: Int) { val b = s.haze(t(k)) * SMALL; p.maskFilter = if (b > .2f) android.graphics.BlurMaskFilter(b, android.graphics.BlurMaskFilter.Blur.NORMAL) else null }
+        c.save(); c.clipRect(dp(2f), dp(2f), width - dp(2f), height - dp(2f)); val fills = s.look != com.wavecurve.draw.engine.Spiral.Look.LINES
+        if (fills) { p.style = Paint.Style.FILL; for ((k, a) in all.withIndex()) { p.color = s.color(t(k)); soften(k); c.drawPath(o.path(a, true), p) } }
+        p.style = Paint.Style.STROKE; fun wide(k: Int) = dp(if (fills) .8f else 1.3f) * (if (s.thin) 1 - .8f * t(k) else 1f) + s.haze(t(k)) * SMALL * .5f
+        val ink = Aero.INK
+        if (s.join) { val j = set.joints; for (k in 1 until all.size) { p.strokeWidth = wide(k); p.color = if (fills) ink else s.color(t(k)); soften(k); for (i in j) c.drawLine(all[k - 1][i * 2], all[k - 1][i * 2 + 1], all[k][i * 2], all[k][i * 2 + 1], p) } }
+        if (s.look != com.wavecurve.draw.engine.Spiral.Look.FILL) for ((k, a) in all.withIndex()) { p.strokeWidth = wide(k); p.color = if (fills) ink else s.color(t(k)); soften(k); c.drawPath(o.path(a), p) }
+        p.maskFilter = null; c.restore()
+    }
+}

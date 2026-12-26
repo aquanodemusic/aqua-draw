@@ -404,7 +404,7 @@ class MainActivity : Activity(), CanvasView.Host {
         val p = Panel(this, "", dp(if (id == "pen" || id == "layers") 440 else 400)) { closePanel() }
         make(p)
         panel = p; panelId = id
-        canvas.editPoints = id == "perspective" && guide != 2; canvas.editPose = id == "perspective" && guide == 2; canvas.editSky = id == "sky" || canvas.fillSky != null; undoable()
+        canvas.editPoints = id == "perspective" && guide != POSE; canvas.editPose = id == "perspective" && guide == POSE; canvas.editSky = id == "sky" || canvas.fillSky != null; undoable()
         panelSpace.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         p.alpha = 0f; p.translationY = dp(18f); p.animate().alpha(1f).translationY(0f).setDuration(150).start()
     }
@@ -413,7 +413,7 @@ class MainActivity : Activity(), CanvasView.Host {
     fun refreshPanel(id: String, make: (Panel) -> Unit) {
         val p = panel ?: return
         if (panelId != id) return
-        p.body.removeAllViews(); p.actions.removeAllViews(); p.tabs(null); make(p)
+        p.body.removeAllViews(); p.actions.removeAllViews(); p.tabs(null); p.pin(null); make(p)
     }
 
     fun closePanel() {
@@ -484,6 +484,7 @@ class MainActivity : Activity(), CanvasView.Host {
 
     /** Whatever could still be changed stays as it is from here on. */
     fun settle() {
+        canvas.finishCopies()
         live?.finish(); live = null; shade = null; fillStop = -1
         if (canvas.fillSky != null) { canvas.fillSky = null; canvas.editSky = panelId == "sky"; canvas.skyStop = -1; if (panelId == "fill") main.post { refreshPanel("fill") { fillPanel(this, it) } } }
         if (toned != null) endTone()

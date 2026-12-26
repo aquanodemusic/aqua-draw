@@ -133,6 +133,7 @@ class Storage(val root: File) {
             doc.symmetry.mode = Symmetry.Mode.entries.getOrElse(s.optInt("mode")) { Symmetry.Mode.OFF }; doc.symmetry.sectors = s.optInt("sectors", 8).coerceIn(2, 24)
             doc.symmetry.mirrored = s.optBoolean("mirrored", true); doc.symmetry.x = s.optDouble("x", 0.0).toFloat(); doc.symmetry.y = s.optDouble("y", 0.0).toFloat()
         }
+        o.optJSONObject("spiral")?.let { doc.spiral.fromJson(it) }
         val pool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
         var left = budgetTiles
         val keep = HashSet<String>()
@@ -194,6 +195,7 @@ class Storage(val root: File) {
             .put("view", JSONObject().put("cx", doc.view.cx.toDouble()).put("cy", doc.view.cy.toDouble()).put("zoom", doc.view.zoom.toDouble()).put("angle", doc.view.angle.toDouble()))
             .put("perspective", JSONObject().put("count", p.count).put("kept", p.kept).put("snap", p.snap).put("spacing", p.spacing.toDouble()).put("strength", p.strength.toDouble())
                 .put("points", JSONArray().also { a -> for (i in 0 until 3) { a.put(p.x[i].toDouble()); a.put(p.y[i].toDouble()) } }))
+            .put("spiral", doc.spiral.toJson())
             .put("symmetry", JSONObject().put("mode", doc.symmetry.mode.ordinal).put("sectors", doc.symmetry.sectors).put("mirrored", doc.symmetry.mirrored).put("x", doc.symmetry.x.toDouble()).put("y", doc.symmetry.y.toDouble()))
             .put("layers", JSONArray().also { a -> for (l in doc.layers) a.put(JSONObject().put("id", l.id).put("name", l.name)
                 .put("visible", l.visible).put("locked", l.locked).put("clip", l.clip).put("alphaLock", l.alphaLock).put("opacity", l.opacity.toDouble()).put("blend", l.blend.name).also { j -> l.fill?.let { j.put("fill", it.toJson()) }; l.holes?.let { j.put("holes", it.id) } }) }).also { if (doc.pose.on) it.put("pose", doc.pose.toJson()) }

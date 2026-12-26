@@ -148,12 +148,12 @@ object Render {
         return region(doc, RectF(fx, fy, fx + 1, fy + 1), 1, 1, false, false).getPixel(0, 0) or (0xFF shl 24)
     }
 
-    /** Paints something into a layer through [matrix] (its own coordinates to canvas) and returns the undo step. */
-    fun stamp(doc: Document, l: Layer, matrix: Matrix, bounds: RectF, draw: (Canvas) -> Unit): Edit? {
+    /** Paints something into a layer through [matrix] (its own coordinates to canvas) and returns the undo step. [touches] can leave out tiles where nothing would change. */
+    fun stamp(doc: Document, l: Layer, matrix: Matrix, bounds: RectF, touches: ((Long) -> Boolean)? = null, draw: (Canvas) -> Unit): Edit? {
         val r = RectF(bounds); matrix.mapRect(r); r.inset(-2f, -2f); val keeps = l.keepsShape
         val old = HashMap<Long, Bitmap?>()
         for (ty in floor(r.top / TS).toInt() until ceil(r.bottom / TS).toInt()) for (tx in floor(r.left / TS).toInt() until ceil(r.right / TS).toInt()) {
-            val k = tileKey(tx, ty)
+            val k = tileKey(tx, ty); if (touches != null && !touches(k)) continue
             val before = doc.pixels(l, k); if (keeps && before == null) continue
             val b = Px.bitmap(TS, TS).apply { setHasMipMap(true) }
             val c = Canvas(b)

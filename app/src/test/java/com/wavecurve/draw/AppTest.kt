@@ -192,7 +192,7 @@ class AppTest {
     }
 
     @Test fun poseLiesOverTheDrawing() {
-        val d = a.doc!!; val q = d.pose; guide = 2; tap("Perspective and mirror"); assertTrue(a.canvas.editPose); tap("Whole figure"); tap("Pose 3"); assertTrue(q.on); assertEquals(2, q.id)
+        val d = a.doc!!; val q = d.pose; guide = POSE; tap("Perspective and mirror"); assertTrue(a.canvas.editPose); tap("Whole figure"); tap("Pose 3"); assertTrue(q.on); assertEquals(2, q.id)
         val x = q.cx; val y = q.cy; val cx = a.canvas.sx(x, y); val cy = a.canvas.sy(x, y); pen(P(cx, cy), P(cx + 120, cy + 60)); assertEquals(x + 120 / a.canvas.zoom, q.cx, 4f); assertEquals("nothing is painted", 0, tiles()); assertFalse(d.history.canUndo)
         val v = (0..4).first { it != q.view && Poses.has(q.id, it) }; tap("View and opacity"); tap(Poses.VIEWS[v]); assertEquals(v, q.view); tap("Flip"); assertTrue(q.flip); a.closePanel(); assertFalse(a.canvas.editPose)
         // drawing goes on underneath, and the figure is not part of the picture
@@ -202,7 +202,7 @@ class AppTest {
     }
 
     @Test fun figureCanBeMoved() {
-        com.wavecurve.draw.ui.Studio.patient = true; val d = a.doc!!; val q = d.pose; val c = a.canvas; guide = 2; tap("Perspective and mirror"); tap("Woman"); tap("Pose 1"); assertTrue(q.on && q.solid); assertFalse(q.doll.male)
+        com.wavecurve.draw.ui.Studio.patient = true; val d = a.doc!!; val q = d.pose; val c = a.canvas; guide = POSE; tap("Perspective and mirror"); tap("Woman"); tap("Pose 1"); assertTrue(q.on && q.solid); assertFalse(q.doll.male)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(2, java.util.concurrent.TimeUnit.SECONDS); a.storage.flush(); assertTrue("saved by itself", a.storage.load(d.dir.name, 99)!!.pose.solid)
         fun at(g: Doll.Grip) = q.doll.seen(q.doll.spot(g), q.unit * c.zoom, c.sx(q.cx, q.cy), c.sy(q.cx, q.cy), q.angle + d.view.angle)
         // a hand is pulled up; it follows the pen, and nothing is painted
