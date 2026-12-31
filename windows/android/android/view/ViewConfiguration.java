@@ -1,0 +1,3 @@
+package android.view;
+
+public class ViewConfiguration { private static final ViewConfiguration ONE = new ViewConfiguration(); public static ViewConfiguration get(android.content.Context c) { return ONE; } private static float d() { return android.content.res.Resources.ONE.getDisplayMetrics().density; } public int getScaledTouchSlop() { return Math.round(6 * d()); } public int getScaledMinimumFlingVelocity() { return Math.round(50 * d()); } public static int getDoubleTapTimeout() { return 300; } public static int getLongPressTimeout() { return 450; } public static int getTapTimeout() { return 100; } }

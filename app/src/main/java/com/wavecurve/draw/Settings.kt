@@ -5,6 +5,9 @@ import com.wavecurve.draw.engine.Brush
 import com.wavecurve.draw.engine.Smoother
 import com.wavecurve.draw.engine.Spec
 import com.wavecurve.draw.engine.TextStyle
+import com.wavecurve.draw.ui.Panel
+import com.wavecurve.draw.ui.Room
+import com.wavecurve.draw.ui.Spot
 import com.wavecurve.draw.ui.Theme
 import org.json.JSONObject
 
@@ -44,6 +47,10 @@ class Settings(c: Context, private val brushes: List<Brush>) {
     var scene = Spec().apply { seed = 6 }; var sceneApart = true
     /** Which edition of the example drawings has been unpacked. */
     var examples = 0
+    /** How large the panels have been pulled, by their names. */
+    val rooms = HashMap<String, Room>()
+    /** Where panels have been moved to: one place for all of them, and another one ("~") for a phone held sideways. */
+    val spots = HashMap<String, Spot>()
     /** Where the image browser was last time. */
     var folder: String? = null; var byName = false
 
@@ -62,12 +69,14 @@ class Settings(c: Context, private val brushes: List<Brush>) {
             val version = o.optInt("version", if (o.has("presets")) 2 else if (o.has("brushes")) 1 else 3)
             if (o.has("themeHue")) { val h = o.getDouble("themeHue").toFloat(); val d = o.getDouble("themeDepth").toFloat(); theme = if (version < 3) Theme.from11(h, d) else Theme(h, d) }
             folder = if (o.has("folder")) o.getString("folder") else null; byName = o.optBoolean("byName"); examples = o.optInt("examples"); o.optJSONObject("scene")?.let { scene = specOf(it) }; sceneApart = o.optBoolean("sceneApart", true)
+            o.optJSONObject("rooms")?.let { r -> for (k in r.keys()) r.optJSONArray(k)?.takeIf { it.length() == 5 }?.let { n -> val q = List(5) { n.optDouble(it, 0.0).toFloat().coerceIn(if (it < 2) -4000f else 0f, 4000f) }; rooms[k] = Room(q[0], q[1], q[2], q[3], q[4].coerceIn(Panel.SMALLEST, Panel.LARGEST)) } }
+            o.optJSONObject("spots")?.let { r -> for (k in r.keys()) r.optJSONArray(k)?.takeIf { it.length() in 2..3 }?.let { n -> spots[k] = Spot(n.optDouble(0, 1.0).toFloat().coerceIn(-1f, 2f), n.optDouble(1, 0.0).toFloat().coerceIn(0f, 8000f), n.optDouble(2, 0.0).toFloat().coerceIn(0f, 1f)) } }
             val ball = brushes.first { it.id == "ballpoint" }; val standard = ball.toJson()
             o.optJSONObject("brushes")?.let { b -> brushes.forEach { x -> b.optJSONObject(x.id)?.let(x::fromJson) } }
             if (version < 4) brushes.forEach { if (it.id == "cloud" || it.id == "leaves" || it.id == "crinkle") it.reset(density) else if (it.id == "water" && kotlin.math.abs(it.opacity - .55f) < .001f) it.opacity = .75f }   // painted anew in 1.3, so their old settings no longer fit
             if (version < 5) brushes.first { it.id == "cloud" }.reset(density)   // and the clouds once more in 1.4
             if (version < 6) brushes.first { it.id == "bark" }.reset(density)   // softer since 1.5
-            o.optJSONArray("presets")?.let { list -> for (i in 0 until list.length()) presets.add(Preset.of(list.getJSONObject(i))) }
+            o.optJSONArray("presets")?.let { list -> for (i in 0 until list.length()) presets.add(Preset.of(list.getJSONObject(i))) }; presets.removeAll { q -> brushes.none { it.id == q.brush } }   // of pens that are no longer there
             startup = if (o.has("startup")) o.getString("startup") else null
             if (version < 3 || !o.has("presets")) {
                 // From here on pressure drives thickness only, and the ballpoint is where everything starts.
@@ -96,6 +105,8 @@ class Settings(c: Context, private val brushes: List<Brush>) {
         o.put("presets", org.json.JSONArray().also { a -> presets.forEach { a.put(it.toJson()) } }); startup?.let { o.put("startup", it) }
         theme?.let { o.put("themeHue", it.hue.toDouble()).put("themeDepth", it.depth.toDouble()) }
         folder?.let { o.put("folder", it) }; o.put("byName", byName).put("examples", examples).put("scene", scene.toJson()).put("sceneApart", sceneApart)
+        if (spots.isNotEmpty()) o.put("spots", JSONObject().also { r -> for ((k, v) in spots) r.put(k, org.json.JSONArray(listOf(v.side.toDouble(), v.top.toDouble(), v.below.toDouble()))) })
+        o.put("rooms", JSONObject().also { r -> for ((k, v) in rooms) r.put(k, org.json.JSONArray(listOf(v.left, v.right, v.below, v.high, v.zoom).map { it.toDouble() })) })
         prefs.edit().putString("state", o.toString()).apply()
     }
 }

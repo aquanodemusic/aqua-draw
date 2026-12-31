@@ -58,6 +58,9 @@ class Reorder(private val rows: List<View>, private val gap: Int, private val dr
     private var at = -1; private var y0 = 0f; private var scroll0 = 0; private var last = 0f; private var tops = FloatArray(0); private var order = rows.indices.toList()
     private val scroller: ScrollView? by lazy { var p = rows.firstOrNull()?.parent; while (p != null && p !is ScrollView) p = p.parent; p as? ScrollView }
 
+    /** The panel around may be drawn smaller or larger. */
+    private val zoom: Float get() { var k = 1f; var p = scroller?.parent; while (p is View) { k *= p.scaleY; p = p.parent }; return k }
+
     @SuppressLint("ClickableViewAccessibility")
     fun handle(v: View, row: Int) = v.setOnTouchListener { _, e ->
         when (e.actionMasked) {
@@ -77,7 +80,7 @@ class Reorder(private val rows: List<View>, private val gap: Int, private val dr
 
     private fun move() {
         if (at < 0) return
-        val me = rows[at]; val dy = last - y0 + (scroller?.scrollY ?: 0) - scroll0; me.translationY = dy
+        val me = rows[at]; val dy = (last - y0) / zoom + (scroller?.scrollY ?: 0) - scroll0; me.translationY = dy
         val mid = tops[at] + dy + me.height / 2; val others = rows.indices.filter { it != at }; val n = others.count { tops[it] + rows[it].height / 2 - (if (it > at) me.height + gap else 0) / 2 < mid }
         order = others.take(n) + at + others.drop(n)
         for ((place, i) in others.withIndex()) { val shift = if (i < at && place >= n) me.height + gap else if (i > at && place < n) -(me.height + gap) else 0; if (rows[i].tag != shift) { rows[i].tag = shift; rows[i].animate().translationY(shift.toFloat()).setDuration(120).start() } }
@@ -87,7 +90,7 @@ class Reorder(private val rows: List<View>, private val gap: Int, private val dr
     private val creep: Runnable = object : Runnable {
         override fun run() {
             val s = scroller ?: return; if (at < 0) return
-            val o = IntArray(2); s.getLocationOnScreen(o); val top = last - o[1]; val low = o[1] + s.height - last; val by = if (top < dp(34f)) -dp(7) else if (low < dp(34f)) dp(7) else 0
+            val o = IntArray(2); s.getLocationOnScreen(o); val top = last - o[1]; val low = o[1] + s.height * zoom - last; val by = if (top < dp(34f)) -dp(7) else if (low < dp(34f)) dp(7) else 0
             if (by != 0) { s.scrollBy(0, by); move() }
             s.postDelayed(this, 16)
         }

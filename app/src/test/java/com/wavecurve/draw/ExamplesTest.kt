@@ -50,7 +50,7 @@ class ExamplesTest {
         }
         // the hall remembers the points it was drawn with
         a.openGallery(); until("gallery") { named("Open Flooded hall") != null }; tap("Open Flooded hall"); until("hall") { a.doc!!.name == "Flooded hall" }
-        guide = 0; tap("Perspective and mirror"); tap("3"); assertEquals(3, a.doc!!.perspective.count); assertEquals(1560f, a.doc!!.perspective.x[0], .5f); assertEquals(1035f, a.doc!!.perspective.y[0], .5f); shot("points"); tap("Off"); a.closePanel()
+        guide = 0; tap("Perspective, figures and filters"); tap("3"); assertEquals(3, a.doc!!.perspective.count); assertEquals(1560f, a.doc!!.perspective.x[0], .5f); assertEquals(1035f, a.doc!!.perspective.y[0], .5f); shot("points"); tap("Off"); a.closePanel()
         // deleted ones stay away until they are asked for
         a.openGallery(); until("gallery") { named("Delete Water City") != null }; tap("Delete Water City"); tap("Delete"); until("gone") { named("Open Water City") == null && named("Bring back the examples") != null }; shot("gone")
         tap("Bring back the examples"); until("back") { named("Open Water City") != null }; assertNull(named("Bring back the examples"))

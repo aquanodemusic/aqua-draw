@@ -1,0 +1,3 @@
+package android.view.accessibility;
+
+public class AccessibilityNodeInfo { public static final int ACTION_SCROLL_FORWARD = 0x1000, ACTION_SCROLL_BACKWARD = 0x2000; public static final class AccessibilityAction { public static final AccessibilityAction ACTION_SCROLL_FORWARD = new AccessibilityAction(), ACTION_SCROLL_BACKWARD = new AccessibilityAction(); } public void addAction(AccessibilityAction a) {} public void setCheckable(boolean b) {} public void setChecked(boolean b) {} public CharSequence getClassName() { return ""; } public void setClassName(CharSequence s) {} public CharSequence getText() { return ""; } public void setText(CharSequence s) {} public boolean isCheckable() { return false; } public boolean isChecked() { return false; } }

@@ -20,10 +20,10 @@ import kotlin.math.sqrt
  */
 class StrokeEngine(private val doc: Document) {
 
-    private class Work(val tx: Int, val ty: Int, val before: Bitmap?) {
+    private class Work(val tx: Int, val ty: Int, val before: Bitmap?, masked: Boolean) {
         /** What the stroke is blended over: the untouched tile, or a snapshot if this one was put away meanwhile. */
         var base = before
-        var mask = Pool.floats()
+        var mask = if (masked) Pool.floats() else EMPTY
         val bmp: Bitmap = Px.bitmap(TS, TS).apply { setHasMipMap(true) }
         /** Pixels that take the place of paint: softened ones, or a reflection. */
         var blur: IntArray? = null
@@ -42,7 +42,7 @@ class StrokeEngine(private val doc: Document) {
             if (x0 < l) l = x0; if (y0 < t) t = y0; if (x1 > r) r = x1; if (y1 > b) b = y1
         }
         fun release() {
-            if (!asleep) Pool.give(mask)
+            if (!asleep && mask !== EMPTY) Pool.give(mask)
             blur?.let { Pool.give(it) }; own?.let { Pool.give(it) }; for (a in listOf(tone, high, echo, echoTone)) if (a != null) Pool.give(a)
             mask = EMPTY; blur = null; own = null; tone = null; high = null; echo = null; echoTone = null
         }
@@ -87,6 +87,11 @@ class StrokeEngine(private val doc: Document) {
     private val shades = IntArray(256)   // the pen color from dark to light, for prints that differ in tone
     private val dice = Random(1); private var strokes = 0L; private var count = 0
     private val clouds = Clouds(); private val palm = Palm(); private val glow = Dabs.Glow()
+    private val lasso = Lasso(); private val knots = ArrayList<FloatArray>(); private var prints = emptyList<Sprite>()
+    /** From where the clone pen takes its picture: so far right and down of the place it paints. */
+    var shiftX = 0; var shiftY = 0
+    /** What the filter pen brings to light, if not a filter of its own: another state of the whole layer. */
+    var reveal: Map<Long, Bitmap>? = null
     private var trail = 0f; private var barkAt = 0f   // how long the trunk is so far, and which part of the bark it shows
     private var blockAt = 0f; private var blockLong = 0f   // where the next block of concrete begins, and how long it will be
     private var clock = 0; private var awake = 200    // how many tiles may keep their masks
@@ -105,9 +110,50 @@ class StrokeEngine(private val doc: Document) {
 
     var active = false; private set
 
+    // ---------------------------------------------------------------- two pens in one
+
+    private var morph: Morph? = null; private var mixed = false   // a stroke that a second pen takes part in
+    /** For the second pen: the fresh paint it works on, told tile by tile, instead of its own layer. */
+    internal var origin: ((Long) -> Bitmap?)? = null
+    /** Works with full strength however lightly the pen touches the paper. */
+    internal var steady = false
+    /** Told about every piece of a tile that changes: left, top, right, bottom. */
+    internal var heard: ((Long, Int, Int, Int, Int) -> Unit)? = null
+    /** Something painted is still waiting to be shown. */
+    val pending get() = active && (if (mixed) morph!!.pending else flows && flow!!.pending)
+
+    private var flow: Puddle? = null; private var flows = false   // watercolor that runs
+    /** The paint gets all the time it wants, and [end] stops it where it is. Else it dries at once in the end. */
+    internal var patient = false
+    /** The pen has left the paper, and only the paint goes on. */
+    fun lift() { if (flows && active) flow!!.lift() }
+    /** Call after the edit of a flowing stroke has been recorded. */
+    fun settled() { flow?.settled() }
+
+    /** The paint below has got more. Whatever has been carried around already stays where it is, and the new paint comes on top. */
+    internal fun renew(news: Map<Long, IntArray>) {
+        skip.clear(); val from = origin ?: return
+        for ((k, d) in news) {
+            val w = work[k] ?: continue; val own = w.own ?: continue; val b = from(k) ?: continue; val q = scratch.get()!!; val was = q.base; val now = q.out; Px.read(b, now)
+            val old = w.base; if (old != null) Px.read(old, was) else java.util.Arrays.fill(was, 0)
+            for (y in d[1] until d[3]) for (i in y * TS + d[0] until y * TS + d[2]) if (was[i] != now[i]) own[i] = again(own[i], was[i], now[i])
+            Px.write(old ?: Px.bitmap(TS, TS).also { w.base = it }, now); w.dirty(d[0], d[1], d[2], d[3])
+        }
+    }
+
+    /** [was] has become [now]. The same for [o], which had moved on in the meantime. */
+    private fun again(o: Int, was: Int, now: Int): Int {
+        if (o == was) return now
+        val a = was ushr 24; val b = now ushr 24; val keep = if (b <= a) (if (a == 255) 255 - min(255, Px.diff(was, now) * 2) else 255) else (255 - b) * 255 / (255 - a)
+        fun ch(s: Int) = (now ushr s and 255) + ((o ushr s and 255) - (was ushr s and 255)) * keep / 255
+        val na = ch(24).coerceIn(0, 255); return na shl 24 or (ch(16).coerceIn(0, na) shl 16) or (ch(8).coerceIn(0, na) shl 8) or ch(0).coerceIn(0, na)
+    }
+
     /** With [paints], even an eraser leaves paint: that is how it makes holes in a gradient. */
     /** [again]: the same stroke once more, with the same dice. */
     fun begin(l: Layer, b: Brush, argb: Int, forceErase: Boolean = false, turns: List<Turn> = Turn.NONE, level: Float = Float.NaN, paints: Boolean = false, again: Boolean = false) {
+        flows = b.liquid && !forceErase && !paints; if (flows) { mixed = false; active = true; (flow ?: Puddle(doc).also { flow = it }).begin(l, b, argb, turns, level, again); return }
+        mixed = b.mate != null && b.mixes && !paints; if (mixed) { active = true; (morph ?: Morph(doc).also { morph = it }).also { it.heard = heard }.begin(l, b, argb, forceErase, turns, level, again); return }
         this.level = if (level.isNaN()) level else Math.round(level).toFloat()
         this.turns = if (b.tip == Tip.MIRROR) Turn.NONE else turns; if (!again) strokes++; dice.setSeed(strokes * 7919 + salt); count = 0; trail = 0f; clock = 0
         layer = l; brush = b; erase = (b.erases || forceErase) && !paints; opacity = b.opacity
@@ -121,14 +167,16 @@ class StrokeEngine(private val doc: Document) {
         val arrays = 1 + (if (b.tip.toned) 2 else 0) + (if (level.isNaN()) 0 else 2)
         awake = (Runtime.getRuntime().maxMemory() * .4 / (TS * TS * 4L * arrays)).toInt().coerceIn(48, 2000); if (limit > 0) awake = limit
         if (b.tip.stamps) Sprite.prepare(b.tip, b.size)
+        prints = b.stamp?.let { Stamps.of(it) } ?: emptyList(); if (b.tip == Tip.SHAPE) lasso.begin(); knots.clear()
         if (b.tip == Tip.CRUST) scrapAt = (Fields.hash(argb, 7, 7) and 4095) / 4.0
-        when { b.tip == Tip.CLOUD -> { cloudShades(argb); clouds.begin(dice, Math.round(b.amount * 5).coerceIn(0, 5), b.softness) }; b.tip == Tip.BARK -> { barkShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.GLOSS -> glossShades(argb); b.tip == Tip.LEAVES -> mixShades(argb, 1.15f, 26f); b.tip == Tip.PALM -> { leafShades(argb); palm.begin(dice, Math.round(b.amount * 2), b.size, b.softness) }; b.tip == Tip.WATER -> mixShades(argb, .7f, 21f); b.tip == Tip.HAIR -> { hairShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.VEIL -> barkAt = dice.nextFloat() * 512; b.tip == Tip.WINDOWS -> paneShades(argb); b.tip == Tip.SPARK || b.tip == Tip.BUBBLE -> filmShades(argb); b.tip == Tip.OIL -> { oilShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.CONCRETE -> { stoneShades(argb); blockAt = 0f; blockLong = b.size * (1.05f + .95f * dice.nextFloat()) }; b.tip == Tip.IRON -> { ironShades(argb); blockAt = 0f; blockLong = b.size * (1.2f + 1.1f * dice.nextFloat()) }; b.tip == Tip.CUMULUS -> billowShades(argb); b.tip == Tip.CROWN -> crownShades(argb); b.tip == Tip.FRUIT -> fruitShades(argb); b.tip == Tip.GLOW -> { glowShades(argb); glow.begin(shades, b.amount) }; b.tip == Tip.VINE -> mixShades(argb, 1.2f, 26f); b.tip.varied -> mixShades(argb, 1f) }
+        when { b.tip == Tip.STAMP -> stampShades(argb, b.stamp!!); b.tip == Tip.CLOUD -> { cloudShades(argb); clouds.begin(dice, Math.round(b.amount * 5).coerceIn(0, 5), b.softness) }; b.tip == Tip.BARK -> { barkShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.GLOSS -> glossShades(argb); b.tip == Tip.LEAVES -> mixShades(argb, 1.15f, 26f); b.tip == Tip.PALM -> { leafShades(argb); palm.begin(dice, Math.round(b.amount * 2), b.size, b.softness) }; b.tip == Tip.WATER -> mixShades(argb, .7f, 21f); b.tip == Tip.HAIR -> { hairShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.VEIL -> barkAt = dice.nextFloat() * 512; b.tip == Tip.WINDOWS -> paneShades(argb); b.tip == Tip.SPARK || b.tip == Tip.BUBBLE -> filmShades(argb); b.tip == Tip.OIL -> { oilShades(argb); barkAt = dice.nextFloat() * 512 }; b.tip == Tip.CONCRETE -> { stoneShades(argb); blockAt = 0f; blockLong = b.size * (1.05f + .95f * dice.nextFloat()) }; b.tip == Tip.IRON -> { ironShades(argb); blockAt = 0f; blockLong = b.size * (1.2f + 1.1f * dice.nextFloat()) }; b.tip == Tip.CUMULUS -> billowShades(argb); b.tip == Tip.CROWN -> crownShades(argb); b.tip == Tip.FRUIT -> fruitShades(argb); b.tip == Tip.GLOW -> { glowShades(argb); glow.begin(shades, b.amount) }; b.tip == Tip.VINE -> mixShades(argb, 1.2f, 26f); b.tip.varied -> mixShades(argb, 1f) }
         n = 0; left = 0f; drawn = false; tilt = 0f; active = true
         work.clear(); skip.clear()
     }
 
     /** Adds a point in canvas coordinates. [tilt] is 0 for an upright pen, 1 for one lying flat. */
     fun point(x: Float, y: Float, p: Float, tilt: Float) {
+        if (mixed) { morph!!.point(x, y, p, tilt); return }; if (flows) { flow!!.point(x, y, p, tilt); return }
         this.tilt = if (n == 0) tilt else this.tilt + (tilt - this.tilt) * 0.2f
         when (n) {
             0 -> { x0 = x; y0 = y; p0 = p; lastX = x; lastY = y; lastP = p; n = 1; return }
@@ -147,10 +195,10 @@ class StrokeEngine(private val doc: Document) {
     }
 
     /** End of what has been painted so far; the view draws a preview from here to the pen. */
-    val tipX get() = lastX
-    val tipY get() = lastY
+    val tipX: Float get() = if (mixed) morph!!.tipX else if (flows) flow!!.tipX else lastX
+    val tipY: Float get() = if (mixed) morph!!.tipY else if (flows) flow!!.tipY else lastY
 
-    fun width(p: Float): Float = max(radius(p) * 2, 0.6f)
+    fun width(p: Float): Float = if (mixed) morph!!.width(p) else if (flows) flow!!.width(p) else max(radius(p) * 2, 0.6f)
 
     private fun radius(p: Float): Float {
         var r = brush.size * 0.5f * brush.curve(p)
@@ -160,6 +208,7 @@ class StrokeEngine(private val doc: Document) {
     }
 
     private fun alpha(p: Float): Float {
+        if (steady) return 1f
         if (brush.tip == Tip.BRISTLE) return p   // how firmly the hairs reach the paper
         if (brush.tip == Tip.WATER || brush.tip == Tip.CRINKLE) return 1f    // the mask holds the depth of the puddle instead
         if (brush.tip.grainy || brush.tip.reworks) {
@@ -195,12 +244,18 @@ class StrokeEngine(private val doc: Document) {
                 val r = radius(q)
                 val sx = lastX + dx * f; val sy = lastY + dy * f
                 if (brush.tip == Tip.SMUDGE && !erase) smudge(sx, sy, r, alpha(q))
+                else if (brush.tip == Tip.MIX && !erase) knead(sx, sy, r, alpha(q), if (len > 0) dx / len else 1f, if (len > 0) dy / len else 0f)
                 else if (brush.tip == Tip.GLOW) spray(sx, sy, r, .068f * alpha(q))
                 else if (brush.tip == Tip.BLUR || brush.tip == Tip.SPRAY) spray(sx, sy, r, (if (brush.tip == Tip.BLUR) 0.16f else if (brush.pressureOpacity) 0.075f else 0.045f) * alpha(q))
                 else print(sx, sy, r, alpha(q), if (len > 0) dx / len else 1f, if (len > 0) dy / len else 0f)
-                d += max(1f, r * when (brush.tip) { Tip.SMUDGE -> .08f; Tip.CLOUD -> clouds.spacing; Tip.SPATTER -> .16f; Tip.SCATTER -> .36f; Tip.VINE -> .30f; Tip.GRASS -> .15f; Tip.RIPPLE -> .12f; Tip.WISP -> .22f; Tip.LEAVES -> .46f; Tip.SPARK -> .42f; Tip.BUBBLE -> .34f; Tip.DRIP -> .30f; Tip.WINDOWS -> PITCH; Tip.CUMULUS -> .34f; Tip.CROWN -> .30f; Tip.FRUIT -> .62f; Tip.LINER -> .40f; Tip.SPRINKLE -> .14f; Tip.STAIN -> .12f; Tip.SPLASH -> .34f; Tip.GLOW -> .07f; else -> .14f })
+                d += max(1f, r * when (brush.tip) { Tip.STAMP -> 2 * brush.stamp!!.spacing * Math.pow(2.5, 1.0 - 2 * brush.amount).toFloat(); Tip.MIX -> .10f; Tip.SMUDGE -> .08f; Tip.CLOUD -> clouds.spacing; Tip.SPATTER -> .16f; Tip.SCATTER -> .36f; Tip.VINE -> .30f; Tip.GRASS -> .15f; Tip.RIPPLE -> .12f; Tip.WISP -> .22f; Tip.LEAVES -> .46f; Tip.SPARK -> .42f; Tip.BUBBLE -> .34f; Tip.DRIP -> .30f; Tip.WINDOWS -> PITCH; Tip.CUMULUS -> .34f; Tip.CROWN -> .30f; Tip.FRUIT -> .62f; Tip.LINER -> .40f; Tip.SPRINKLE -> .14f; Tip.STAIN -> .12f; Tip.SPLASH -> .34f; Tip.GLOW -> .07f; else -> .14f })
             }
             left = d - len
+        } else if (brush.tip == Tip.SHAPE) {
+            if (lasso.n == 0) lasso.add(lastX, lastY); lasso.add(x, y)
+        } else if (brush.tip == Tip.WEB) {
+            if (hypot(x - lastX, y - lastY) < max(1.5f, brush.size * .03f)) return
+            web(x, y, p)
         } else if (brush.tip == Tip.BARK) {
             if (hypot(x - lastX, y - lastY) < max(1.5f, radius(p) * .05f)) return
             bark(lastX, lastY, radius(lastP), x, y, radius(p), if (trail == 0f) 1 else 0)
@@ -236,16 +291,16 @@ class StrokeEngine(private val doc: Document) {
         work[k]?.let { if (it.asleep) wake(it); return it }
         if (k in skip) return null
         if (guard?.shut(k) == true) { skip.add(k); return null }
-        val before = doc.pixels(layer, k)
+        val from = origin; val before = if (from != null) from(k) else doc.pixels(layer, k)
         if (before == null) {
             if (shaped) { skip.add(k); return null }
-            val near = brush.tip.reworks && brush.tip != Tip.MIRROR && brush.tip != Tip.ENHANCE && !erase && (-1..1).any { j -> (-1..1).any { i -> layer.tiles.containsKey(tileKey(tx + i, ty + j)) } }
-            if (erase || (brush.tip.reworks && brush.tip != Tip.MIRROR && !near)) { skip.add(k); return null }
+            val near = brush.tip.reworks && !brush.tip.brings && brush.tip != Tip.ENHANCE && !erase && (-1..1).any { j -> (-1..1).any { i -> val q = tileKey(tx + i, ty + j); if (from != null) from(q) != null else layer.tiles.containsKey(q) } }
+            if (erase || (brush.tip.reworks && !brush.tip.brings && !near)) { skip.add(k); return null }
         }
-        val w = Work(tx, ty, before); val now = scratch.get()!!.base
+        val w = Work(tx, ty, before, !brush.tip.kneads || erase); val now = scratch.get()!!.base
         if (before != null) Px.read(before, now) else java.util.Arrays.fill(now, 0)
-        Px.write(w.bmp, now)
-        if (brush.tip == Tip.SMUDGE && !erase) w.own = Pool.ints().also { System.arraycopy(now, 0, it, 0, TS * TS) }
+        Px.write(w.bmp, now); if (from != null && before != null) w.base = Px.bitmap(TS, TS).also { Px.write(it, now) }
+        if (brush.tip.kneads && !erase) w.own = Pool.ints().also { System.arraycopy(now, 0, it, 0, TS * TS) }
         work[k] = w
         layer.setBitmap(k, w.bmp)
         return w
@@ -253,13 +308,20 @@ class StrokeEngine(private val doc: Document) {
 
     /** A stroke can run over more tiles than fit in memory. Those the pen left long ago keep only their finished pixels. */
     private fun rest() {
-        val up = work.values.filter { !it.asleep }; if (up.size <= awake || brush.tip == Tip.SMUDGE) return
+        val up = work.values.filter { !it.asleep }; if (up.size <= awake || brush.tip.kneads) return
         for (w in up.sortedBy { it.used }.take(up.size - awake * 3 / 4)) { if (w.used == clock) break; w.release(); w.asleep = true; w.full = 0f }
     }
 
     private fun wake(w: Work) {
         w.asleep = false; w.mask = Pool.floats(); w.used = clock
         w.base = Px.bitmap(TS, TS).also { val a = scratch.get()!!.base; Px.read(w.bmp, a); Px.write(it, a) }
+    }
+
+    /** Exactly the color of the pen, unless prints are to differ or the paint is thick enough for light and shade. */
+    private fun stampShades(argb: Int, q: Stamp) {
+        val c = Lch.of(argb)
+        if (q.thick) ramp(0f to Lch(c.l * .38f, c.c * .8f, c.h), .25f to Lch(c.l * .62f, c.c * .95f, c.h), .5f to c, .75f to Lch(c.l + (1 - c.l) * .50f, c.c * .75f, c.h), 1f to Lch(c.l + (1 - c.l) * .85f, c.c * .4f, c.h))
+        else if (q.vary > 0f) mixShades(argb, .9f, 22f) else java.util.Arrays.fill(shades, Px.premul(argb or (0xFF shl 24)))
     }
 
     /** From darker and cooler to lighter and warmer, the way real pigment varies. */
@@ -367,7 +429,7 @@ class StrokeEngine(private val doc: Document) {
                 true } }
     }
     /** What stays on the paper of paint that has reached it. */
-    private fun settled(m: Float, w: Work, i: Int): Float { val x = w.tx * TS + (i and 255) + .5f; val y = w.ty * TS + (i shr TS_SHIFT) + .5f; return when (brush.tip) { Tip.WASH -> Dabs.wash(m, x, y, 190f / max(24f, brush.size), brush.amount); Tip.CANVAS -> Dabs.canvas(m, x, y, brush.grainSize); else -> Dabs.lead(m, x, y) } }
+    private fun settled(m: Float, w: Work, i: Int): Float { val x = w.tx * TS + (i and 255) + .5f; val y = w.ty * TS + (i shr TS_SHIFT) + .5f; return when (brush.tip) { Tip.WASH -> Dabs.wash(m, x, y, 190f / max(24f, brush.size), brush.amount); Tip.CANVAS -> Dabs.canvas(m, x, y, brush.grainSize); Tip.TONE -> Krita.screen(m, x, y, brush); Tip.HATCH -> Krita.hatch(m, x, y, brush); else -> Dabs.lead(m, x, y) } }
     private fun blendGlow(w: Work, base: IntArray, out: IntArray) { for (y in w.t until w.b) for (i in y * TS + w.l until y * TS + w.r) { val m = max(w.mask[i], w.echo?.get(i) ?: 0f); if (m > 0f) out[i] = glow.on(base[i], glow.paint(m) * opacity, shaped) } }
     /** A leaf, or anything long and pointed: [ux], [uy] is where it points to. */
     private fun leafy(x: Float, y: Float, ux: Float, uy: Float, half: Float, tone: Float, a: Float) { if (half < .5f) return; val ex = half * (abs1(ux) + .5f * abs1(uy)); val ey = half * (abs1(uy) + .5f * abs1(ux)); lay(x, y, ex, ey, a) { px, py, o -> val p = (px * ux + py * uy) / half; val q = (py * ux - px * uy) / half; if (p < -1f || p > 1f) o[0] = 0f else { o[0] = (Coast.leaf(p, q) * half + .5f).coerceIn(0f, 1f); o[1] = tone + (if (q > 0f) -.05f else .05f) } } }
@@ -391,6 +453,11 @@ class StrokeEngine(private val doc: Document) {
             for (t in turns) sprite(s, t.x(cx, cy), t.y(cx, cy), -t.dx(upY, -upX) * flip, -t.dy(upY, -upX) * flip, -t.dx(upX, upY), -t.dy(upX, upY), half, alpha, tone, wet)
         }
         when (brush.tip) {
+            Tip.STAMP -> { val q = brush.stamp!!; val s = prints; val pick = roll(); val small = 1 - q.jitter * roll(); val w = roll() * 6.2832f; val far = q.scatter * 2 * r * sqrt(roll()); val turn = (roll() - .5f) * 6.2832f; val flip = if (roll() < .5f && q.mirror) -1f else 1f; val tone = .5f + (roll() - .5f) * q.vary; if (s.isEmpty()) return
+                val lean = if (q.facing == Stamp.Facing.ANY) turn else if (q.facing == Stamp.Facing.UP) turn * .035f else 0f; val c = kotlin.math.cos(lean); val k = kotlin.math.sin(lean)
+                // the side of the picture that is up
+                val ax = if (q.facing == Stamp.Facing.WAY) dy else 0f; val ay = if (q.facing == Stamp.Facing.WAY) -dx else -1f
+                turnedSprite(s[(pick * s.size).toInt().coerceAtMost(s.size - 1)], x + far * kotlin.math.cos(w), y + far * kotlin.math.sin(w), ax * c - ay * k, ax * k + ay * c, r * small, a * q.flow, tone, flip) }
             Tip.LINER -> { val way = .4f + (roll() - .5f) * .40f; val big = r * (1.12f + (roll() - .5f) * .20f); val rough = brush.amount
                 dab(x, y, big, a, false) { px, py -> val d = hypot(px, py); if (d < big * .55f) 1f else { val w = kotlin.math.atan2(py, px); val e = Dabs.torn(w + way, rough) * big; val hair = Weave.at(Weave.fog, w * 60f, d * .05f); val k = (e - d) / (1f + big * .20f * rough * (.3f + 1.4f * hair)); k.coerceIn(0f, 1f) } } }
             Tip.SPRINKLE -> { val s = .35f + 1.6f * brush.amount; repeat((20 + 62 / (s * s + .25f)).toInt().coerceAtMost(140)) { val far = r * (if (roll() < .35f) roll() else sqrt(roll())) * (.72f + .33f * roll()); val w = roll() * 6.2832f; val big = r * .085f * s * (.5f + .75f * roll()); val soft = .25f + .75f * brush.softness; val e = max(big, .7f); val h = 1f - .18f * roll(); val k = a * (.11f + .14f * roll())
@@ -977,6 +1044,86 @@ class StrokeEngine(private val doc: Document) {
     /** The tile as it was before this stroke, in its new colors: going over a place twice in one stroke changes nothing more. */
     private fun enhanced(w: Work): IntArray { val o = Pool.ints(); val t = brush.enhances; Px.read(w.before!!, o); var last = 0; var to = 0; for (i in 0 until TS * TS) { val p = o[i]; if (p ushr 24 == 0) continue; if (p != last) { last = p; to = Px.premul(t.of(Px.toArgb(p) and 0xFFFFFF), p ushr 24) }; o[i] = to }; return o }
 
+    private fun before(k: Long): Bitmap? { val o = work[k]; return if (o != null) o.base else doc.pixels(layer, k) }
+
+    /** What the filter makes of the whole tile. The pen then only decides where it shows. */
+    private fun filtered(w: Work): IntArray {
+        val o = Pool.ints(); val k = tileKey(w.tx, w.ty); val r = reveal
+        if (r == null) brush.filter.tile(k, o, ::before) else { val b = r[k]; if (b != null) Px.read(b, o) else w.base.let { if (it != null) Px.read(it, o) else java.util.Arrays.fill(o, 0) } }
+        return o
+    }
+
+    /** The tile as it looks [shiftX], [shiftY] further on: on this layer, or with all layers together. */
+    private fun cloned(w: Work): IntArray {
+        val o = Pool.ints(); val ox = w.tx * TS + shiftX; val oy = w.ty * TS + shiftY
+        if (brush.form == 1) { Px.read(Render.region(doc, android.graphics.RectF(ox.toFloat(), oy.toFloat(), (ox + TS).toFloat(), (oy + TS).toFloat()), TS, TS, true), o); return o }
+        java.util.Arrays.fill(o, 0); val a = Pool.ints()
+        for (j in 0..1) for (i in 0..1) { val tx = (ox shr TS_SHIFT) + i; val ty = (oy shr TS_SHIFT) + j; val b = before(tileKey(tx, ty)) ?: continue; Px.read(b, a); val dx = tx * TS - ox; val dy = ty * TS - oy; val x0 = max(0, dx); val x1 = min(TS, dx + TS); if (x0 >= x1) continue
+            for (y in max(0, dy) until min(TS, dy + TS)) System.arraycopy(a, (y - dy) * TS + x0 - dx, o, y * TS + x0, x1 - x0) }
+        Pool.give(a); return o
+    }
+
+    /** A thin line, and threads from here to what was drawn nearby. */
+    private fun web(x: Float, y: Float, p: Float) {
+        val r = radius(p) * 2; val thin = max(.35f, brush.size * .008f); val a = alpha(p)
+        thread(lastX, lastY, x, y, thin * 1.7f, .8f * a); var some = 0
+        for (i in knots.size - 3 downTo 0) { val k = knots[i]; val dx = k[0] - x; val dy = k[1] - y; val d = hypot(dx, dy); if (d > r || d < thin * 6) continue; if (dice.nextFloat() > (1 - d / r) * brush.amount * .62f) continue
+            if (brush.form == 1) thread(x + dx * .28f, y + dy * .28f, k[0] - dx * .28f, k[1] - dy * .28f, thin, .22f * a) else thread(x, y, k[0], k[1], thin, .22f * a); if (++some >= 14) break }
+        knots.add(floatArrayOf(x, y)); if (knots.size > 6000) knots.subList(0, 1500).clear()
+    }
+
+    /** A straight thread, laid upon the others. */
+    private fun thread(ax: Float, ay: Float, bx: Float, by: Float, half: Float, a: Float) {
+        for (t in turns) { val x0 = t.x(ax, ay); val y0 = t.y(ax, ay); val x1 = t.x(bx, by); val y1 = t.y(bx, by); val dx = x1 - x0; val dy = y1 - y0; val l = hypot(dx, dy); if (l < .01f) continue; val e = half + 1; val nx = -dy / l; val ny = dx / l
+            each(floor(min(x0, x1) - e).toInt(), floor(min(y0, y1) - e).toInt(), ceil(max(x0, x1) + e).toInt(), ceil(max(y0, y1) + e).toInt()) { w, ox, oy, lx0, ly0, lx1, ly1 ->
+                for (yy in ly0 until ly1) { val py = oy + yy + .5f - y0
+                    // only the few pixels of this row that lie on the line
+                    var from = lx0; var to = lx1; if (kotlin.math.abs(nx) > .05f) { val mid = x0 - py * ny / nx - ox; val wide = e / kotlin.math.abs(nx) + 1; from = max(lx0, floor(mid - wide).toInt()); to = min(lx1, ceil(mid + wide).toInt()) }
+                    for (xx in from until to) { val px = ox + xx + .5f - x0; val on = (px * dx + py * dy) / l; if (on < 0f || on > l) continue; val c = half + .5f - kotlin.math.abs(px * nx + py * ny); if (c <= 0f) continue; val i = yy * TS + xx; w.mask[i] += (1 - w.mask[i]) * min(c, min(1f, half * 2)) * a } }
+                true } }
+    }
+
+    /** Fills the outline drawn so far. */
+    private fun fill() {
+        val todo = HashSet<Long>()
+        for (t in turns) { val xs = floatArrayOf(t.x(lasso.l, lasso.t), t.x(lasso.r, lasso.t), t.x(lasso.l, lasso.b), t.x(lasso.r, lasso.b)); val ys = floatArrayOf(t.y(lasso.l, lasso.t), t.y(lasso.r, lasso.t), t.y(lasso.l, lasso.b), t.y(lasso.r, lasso.b))
+            for (ty in (floor(ys.min()).toInt() shr TS_SHIFT)..(ceil(ys.max()).toInt() shr TS_SHIFT)) for (tx in (floor(xs.min()).toInt() shr TS_SHIFT)..(ceil(xs.max()).toInt() shr TS_SHIFT)) if (todo.size < 1500) todo.add(tileKey(tx, ty)) }
+        val parts = todo.mapNotNull { workFor(keyX(it), keyY(it)) }
+        spread(parts.size, parts.size > 1) { n -> val w = parts[n]; java.util.Arrays.fill(w.mask, 0f); for (t in turns) lasso.fill(t, w.mask, w.tx * TS.toFloat(), w.ty * TS.toFloat()); w.dirty(0, 0, TS, TS) }
+    }
+
+    /** Wet paint: the brush picks up what it meets, mixes it with its own color and lays that down again. */
+    private fun knead(x: Float, y: Float, r: Float, press: Float, dx: Float, dy: Float) {
+        val pick = dice.nextFloat(); val turn = dice.nextFloat() * 6.2832f; val s = prints.getOrNull((pick * prints.size).toInt().coerceAtMost(prints.size - 1)); val ax = if (brush.stamp?.facing == Stamp.Facing.ANY) kotlin.math.cos(turn) else dy; val ay = if (brush.stamp?.facing == Stamp.Facing.ANY) kotlin.math.sin(turn) else -dx
+        for ((i, t) in turns.withIndex()) kneadAt(i, t.x(x, y), t.y(x, y), r, press, s?.level(r * 2), t.dx(ax, ay), t.dy(ax, ay))
+    }
+    private fun kneadAt(which: Int, cx: Float, cy: Float, r: Float, press: Float, tip: Sprite.Level?, upX: Float, upY: Float) {
+        val wet = brush.amount; val step = max(1, (r / 5).toInt()); val u = FloatArray(4); var n = 0; val near = max(1f, r * .7f)
+        var yy = floor(cy - near).toInt(); while (yy <= cy + near) { var xx = floor(cx - near).toInt(); while (xx <= cx + near) { if (hypot(xx - cx, yy - cy) <= near) { n++; val w = workFor(xx shr TS_SHIFT, yy shr TS_SHIFT); if (w != null) { val p = w.own!![(yy and 255) * TS + (xx and 255)]; for (q in 0..3) u[q] += (p ushr (q * 8) and 255).toFloat() } }; xx += step }; yy += step }
+        if (n == 0) return; for (q in 0..3) u[q] = u[q] / n
+        // what the hairs hold follows slowly, the more slowly the wetter it is
+        val h = held[which] ?: u.copyOf().also { held[which] = it }; val take = .10f + .55f * (1 - wet); for (q in 0..3) h[q] += (u[q] - h[q]) * take
+        val own = floatArrayOf((cRB and 255).toFloat(), (cAG and 255).toFloat(), (cRB ushr 16 and 255).toFloat()); val ha = h[3]
+        // on empty paper there is nothing to mix with: then it is all the pen's own color, except for the pure blender
+        val k = if (wet >= .995f) 1f else wet * .93f * ha / 255; val keep = Math.pow(wet.toDouble(), 6.0).toFloat(); val al = ha * keep + 255 * (1 - keep)
+        val c = FloatArray(4); for (q in 0..2) { val old = if (ha > .5f) h[q] * 255 / ha else own[q]; c[q] = (own[q] + (old - own[q]) * k) * al / 255 }; c[3] = al
+        val flow = (.10f + .32f * press) * opacity * (if (tip != null) 1.5f else 1f); val soft = max(brush.softness, .02f)
+        val gx0 = floor(cx - r - 1).toInt(); val gy0 = floor(cy - r - 1).toInt(); val gx1 = ceil(cx + r + 1).toInt(); val gy1 = ceil(cy + r + 1).toInt(); val rx = -upY; val ry = upX; val m = (tip?.n ?: 2) / (2 * r); val mid = (tip?.n ?: 2) / 2f - .5f
+        each(gx0, gy0, gx1, gy1) { w, ox, oy, lx0, ly0, lx1, ly1 ->
+            val o = w.own!!
+            for (y in ly0 until ly1) for (x in lx0 until lx1) {
+                val px = ox + x + .5f - cx; val py = oy + y + .5f - cy; val f: Float
+                if (tip == null) { val d = hypot(px, py); if (d >= r) continue; val q = min(1f, (r - d) / max(1f, r * soft)); f = q * q * (3 - 2 * q) * flow }
+                else { val a = (px * rx + py * ry) * m + mid; val b = -(px * upX + py * upY) * m + mid; if (a < 0f || b < 0f || a >= tip.n - 1 || b >= tip.n - 1) continue; val ia = a.toInt(); val ib = b.toInt(); val fa = a - ia; val fb = b - ib; val j = ib * tip.n + ia; fun t(z: Int) = (tip.paint[z].toInt() and 255) / 255f
+                    f = min(1f, ((t(j) * (1 - fa) + t(j + 1) * fa) * (1 - fb) + (t(j + tip.n) * (1 - fa) + t(j + tip.n + 1) * fa) * fb) * flow) }
+                if (f <= .001f) continue
+                val i = y * TS + x; val p = o[i]; val z = ((Grain.noise[i].toInt() + left.toInt() * 37) and 255) / 256f; fun ch(q: Int): Int { val v = (p ushr (q * 8) and 255).toFloat(); return (v + (c[q] - v) * f + z).toInt() }
+                val na = ch(3).coerceIn(0, 255); o[i] = na shl 24 or (ch(2).coerceIn(0, na) shl 16) or (ch(1).coerceIn(0, na) shl 8) or ch(0).coerceIn(0, na)
+            }
+            true
+        }
+    }
+
     /** Drags the paint under the finger along: puts down some of what it carries and picks up some of what it meets. */
     private fun smudge(cx: Float, cy: Float, r: Float, press: Float) { for ((i, t) in turns.withIndex()) smudgeAt(i, t.x(cx, cy), t.y(cx, cy), r, press) }
 
@@ -995,7 +1142,7 @@ class StrokeEngine(private val doc: Document) {
             }
         }
         held[which] = h; heldSize[which] = size
-        val first = old == null
+        val first = old == null; val wider = if (steady && fresh && old != null && size > oldSize) (size - oldSize) / 2 else 0   // a finger that gets broader has nothing on its sides yet
         val pull = (0.35f + 0.64f * brush.amount) * opacity
         val inner = r * (1f - brush.softness); val span = max(r - inner, 1f)
         for (ty in (y0 shr TS_SHIFT)..((y0 + size - 1) shr TS_SHIFT)) for (tx in (x0 shr TS_SHIFT)..((x0 + size - 1) shr TS_SHIFT)) {
@@ -1007,6 +1154,7 @@ class StrokeEngine(private val doc: Document) {
                 val k = ((oy + yy - y0) * size + ox + xx - x0) * 4
                 val c0 = (p and 255).toFloat(); val c1 = ((p ushr 8) and 255).toFloat(); val c2 = ((p ushr 16) and 255).toFloat(); val c3 = (p ushr 24).toFloat()
                 if (first) { h[k] = c0; h[k + 1] = c1; h[k + 2] = c2; h[k + 3] = c3; continue }
+                if (wider > 0 && (xx + ox - x0 < wider || yy + oy - y0 < wider || xx + ox - x0 >= size - wider || yy + oy - y0 >= size - wider)) { h[k] = c0; h[k + 1] = c1; h[k + 2] = c2; h[k + 3] = c3; continue }
                 val dx = ox + xx + 0.5f - cx; val dy = oy + yy + 0.5f - cy
                 val d = sqrt(dx * dx + dy * dy)
                 if (d < r && w != null) {
@@ -1052,16 +1200,19 @@ class StrokeEngine(private val doc: Document) {
         }
     }
 
+    private var done = false
     /** Blends everything collected since the last call into the layer. Returns true if pixels changed. */
     fun flush(): Boolean {
+        if (mixed) return active && morph!!.flush(); if (flows) return active && flow!!.flush()
         var any = false
         if (active && brush.tip == Tip.PALM) unfold()
-        if (!level.isNaN() && brush.tip != Tip.MIRROR && brush.tip != Tip.SMUDGE) reflect()
+        if (active && brush.tip == Tip.SHAPE && lasso.due(done)) fill()
+        if (!level.isNaN() && brush.tip != Tip.MIRROR && !brush.tip.kneads) reflect()
         val dirty = work.values.filter { it.l < it.r && it.t < it.b }; if (dirty.isEmpty()) return any
-        clock++
+        clock++; heard?.let { h -> for (w in dirty) h(tileKey(w.tx, w.ty), w.l, w.t, w.r, w.b) }
         spread(dirty.size, dirty.size > 2) { n ->
             val w = dirty[n]; val s = scratch.get()!!
-            if (brush.tip == Tip.SMUDGE && !erase) {   // has worked on its pixels already
+            if (brush.tip.kneads && !erase) {   // has worked on its pixels already
                 val g = guard
                 if (g == null) Px.write(w.bmp, w.own!!)
                 else { w.base.let { if (it != null) Px.read(it, s.base) else java.util.Arrays.fill(s.base, 0) }; System.arraycopy(w.own!!, 0, s.out, 0, TS * TS); g.limit(tileKey(w.tx, w.ty), s.base, s.out); Px.write(w.bmp, s.out) }
@@ -1069,11 +1220,11 @@ class StrokeEngine(private val doc: Document) {
             else {
                 w.base.let { if (it != null) Px.read(it, s.base) else java.util.Arrays.fill(s.base, 0) }; Px.read(w.bmp, s.out)
                 // a leaf that unfolds also leaves places behind
-                if (brush.tip == Tip.PALM) for (y in w.t until w.b) System.arraycopy(s.base, y * TS + w.l, s.out, y * TS + w.l, w.r - w.l)
+                if (brush.tip == Tip.PALM || brush.tip == Tip.SHAPE) for (y in w.t until w.b) System.arraycopy(s.base, y * TS + w.l, s.out, y * TS + w.l, w.r - w.l)
                 when {
                     erase -> blendErase(w, s.base, s.out)
                     brush.tip == Tip.GLOW -> blendGlow(w, s.base, s.out)
-                    brush.tip == Tip.BLUR || brush.tip == Tip.ENHANCE -> blendBlur(w, s.base, s.out)
+                    brush.tip == Tip.BLUR || brush.tip == Tip.ENHANCE || brush.tip == Tip.FILTER || brush.tip == Tip.CLONE -> blendBlur(w, s.base, s.out)
                     brush.tip == Tip.MIRROR -> blendMirror(w, s.base, s.out)
                     blend != PenBlend.NORMAL -> blendMixed(w, s.base, s.out)
                     else -> blendPaint(w, s.base, s.out)
@@ -1092,7 +1243,7 @@ class StrokeEngine(private val doc: Document) {
     private fun blendPaint(w: Work, base: IntArray, out: IntArray) {
         val mask = w.mask
         val o = opacity * 256f; var rb = cRB; var ag = cAG; val tones = w.tone; val crinkle = brush.tip == Tip.CRINKLE
-        val dither = brush.tip == Tip.SPRAY || brush.softness > 0.3f; val wet = brush.tip == Tip.WATER; val shaded = wet || tones != null || w.echoTone != null; val settles = wet || brush.tip == Tip.LEAVES; val crust = brush.tip == Tip.CRUST; val dries = brush.tip.settles
+        val dither = brush.tip == Tip.SPRAY || brush.softness > 0.3f; val wet = brush.tip == Tip.WATER; val shaded = wet || tones != null || w.echoTone != null; val settles = wet || brush.tip == Tip.LEAVES; val crust = brush.tip == Tip.CRUST; val dries = brush.tip.settles; val rough = brush.stamp?.paper ?: 0f
         val echo = w.echo; val below = w.ty * TS + .5f - level
         for (y in w.t until w.b) for (i in y * TS + w.l until y * TS + w.r) {
             var m = mask[i]; val wavy = echo != null && echo[i] > m; if (wavy) m = echo!![i]
@@ -1102,6 +1253,7 @@ class StrokeEngine(private val doc: Document) {
             if (settles) m *= 1f - .30f * Grain.press[cell(w, i)]
             if (crust) { m *= scrap(w, i); if (m <= 0f) continue }
             if (dries) { m = settled(m, w, i); if (m <= 0f) continue }
+            if (rough > 0f) { m = Krita.rough(m, rough, Grain.paper[cell(w, i)]); if (m <= 0f) continue }
             if (wavy) m *= Water.sheen(w.tx * TS + (i and 255) + .5f, below + y)
             val n = if (dither) Grain.noise[i].toInt() and 255 else 128
             val f = m * o
@@ -1162,13 +1314,13 @@ class StrokeEngine(private val doc: Document) {
     private fun blendMixed(w: Work, base: IntArray, out: IntArray) {
         val mask = w.mask; val mode = blend; val wet = brush.tip == Tip.WATER
         var s0 = cRB and 255; var s1 = cAG and 255; var s2 = (cRB ushr 16) and 255; val crinkle = brush.tip == Tip.CRINKLE; val shaded = wet || w.tone != null || w.echoTone != null; val c0 = s0; val c1 = s1; val c2 = s2
-        val echo = w.echo; val below = w.ty * TS + .5f - level
+        val echo = w.echo; val below = w.ty * TS + .5f - level; val rough = brush.stamp?.paper ?: 0f
         for (y in w.t until w.b) for (i in y * TS + w.l until y * TS + w.r) {
             var m = mask[i]; val wavy = echo != null && echo[i] > m; if (wavy) m = echo!![i]
             if (m <= 0f) continue
             if (shaded) { val s = shades[shadeAt(w, i, if (wavy) w.echoTone else w.tone)]; s0 = s and 255; s1 = (s ushr 8) and 255; s2 = (s ushr 16) and 255 }
             if (wet) m = wash(m, w, i) else if (crinkle) { val h = bump(w, i); m *= kotlin.math.abs(h) * PAPER * brush.crinkle; s0 = if (h > 0) 255 else c0; s1 = if (h > 0) 255 else c1; s2 = if (h > 0) 255 else c2 }
-            if (brush.tip == Tip.CRUST) m *= scrap(w, i) else if (brush.tip.settles) m = settled(m, w, i)
+            if (brush.tip == Tip.CRUST) m *= scrap(w, i) else if (brush.tip.settles) m = settled(m, w, i) else if (rough > 0f) m = Krita.rough(m, rough, Grain.paper[cell(w, i)])
             if (wavy) m *= Water.sheen(w.tx * TS + (i and 255) + .5f, below + y)
             val a = (m * opacity * 255f + 0.5f).toInt(); val b = base[i]; val ba = b ushr 24
             val b0 = b and 255; val b1 = (b ushr 8) and 255; val b2 = (b ushr 16) and 255
@@ -1213,7 +1365,7 @@ class StrokeEngine(private val doc: Document) {
     }
 
     private fun blendBlur(w: Work, base: IntArray, out: IntArray) {
-        val blur = w.blur ?: (if (brush.tip == Tip.ENHANCE) enhanced(w) else blurred(w)).also { w.blur = it }
+        val blur = w.blur ?: (when (brush.tip) { Tip.ENHANCE -> enhanced(w); Tip.FILTER -> filtered(w); Tip.CLONE -> cloned(w); else -> blurred(w) }).also { w.blur = it }
         val mask = w.mask; val o = opacity * 256f
         for (y in w.t until w.b) for (i in y * TS + w.l until y * TS + w.r) {
             val m = max(mask[i], w.echo?.get(i) ?: 0f)
@@ -1327,9 +1479,13 @@ class StrokeEngine(private val doc: Document) {
     /** Finishes the stroke and returns the undo step, or null when nothing changed. */
     fun end(): Edit? {
         if (!active) return null
+        if (mixed) { active = false; return morph!!.end() }; if (flows) { active = false; return flow!!.end(!patient) }
         if (n >= 2) { line(x1, y1, p1); if (brush.tip == Tip.VEIL && !erase && drawn) leave() }
         else if (n == 1 && !drawn) {
-            if (brush.tip == Tip.SMUDGE && !erase) {}
+            if (brush.tip == Tip.SMUDGE && !erase || brush.tip == Tip.SHAPE) {}
+            else if (brush.tip == Tip.MIX && !erase) repeat(4) { knead(x0, y0, radius(p0), alpha(p0), 0f, -1f) }
+            else if (brush.tip == Tip.WEB) thread(x0 - .5f, y0, x0 + .5f, y0, max(.6f, brush.size * .012f), 1f)
+            else if (brush.tip == Tip.STAMP) repeat(if (brush.stamp!!.scatter > .5f) 4 else if (brush.stamp!!.flow < .6f) 3 else 1) { print(x0, y0, radius(p0), alpha(p0), 0f, -1f) }
             else if (brush.tip.stamps && brush.tip != Tip.SPRAY && brush.tip != Tip.BLUR) repeat(if (brush.tip == Tip.LEAVES) 1 else if (brush.tip == Tip.CLOUD) 3 else 6) { print(x0, y0, radius(p0), alpha(p0), 0f, -1f) }
             else if (brush.tip.stamps) repeat(8) { spray(x0, y0, radius(p0), 0.12f * alpha(p0)) }
             else if (brush.tip == Tip.BARK) { val r = radius(p0); bark(x0, y0 + r * .5f, r, x0, y0 - r * .5f, r, 3) }
@@ -1345,7 +1501,7 @@ class StrokeEngine(private val doc: Document) {
         // the last sheet is cut to the length that is left
         if (brush.tip == Tip.IRON && n >= 2 && trail - blockAt > brush.size * .25f) { val l = hypot(dirX, dirY).coerceAtLeast(1e-3f); val half = (trail - blockAt) / 2; sheet(lastX - dirX / l * half, lastY - dirY / l * half, dirX / l, dirY / l, radius(lastP), half + radius(lastP) * .10f) }
         if (brush.tip == Tip.BARK && trail > 0f && n >= 2) { val q = max(1f, radius(lastP) * .04f); bark(lastX, lastY, radius(lastP), lastX + dirX * q, lastY + dirY * q, radius(lastP), 2) }
-        flush()
+        done = true; flush(); done = false
         active = false
         val old = HashMap<Long, Bitmap?>()
         val all = work.entries.toList(); val same = BooleanArray(all.size); val blank = BooleanArray(all.size)
@@ -1365,7 +1521,7 @@ class StrokeEngine(private val doc: Document) {
 
     fun cancel() {
         if (!active) return
-        active = false
+        active = false; if (mixed) { morph!!.cancel(); return }; if (flows) { flow!!.cancel(); return }
         for ((k, w) in work) { layer.setBitmap(k, w.before); w.release() }
         work.clear()
     }
@@ -1395,7 +1551,7 @@ class StrokeEngine(private val doc: Document) {
 /** Seamlessly repeating textures, generated once. */
 object Grain {
     /** Works out every texture and stamp ahead of time, off the main thread, so that no pen hesitates on its first stroke. */
-    fun warm() { paper; wax; hairs; press; noise; Clouds.warm(); Bark.warm(); Sprite.clumps; Sprite.waves; Sprite.wisps; Sprite.sparks; Sprite.bubble; Stone.warm(); Fields.scraps; Sprite.tufts; Sprite.leaf; Sprite.birds; sheet; Sprite.blades; Sprite.blossom; Sprite.heart; Sprite.dot }
+    fun warm() { paper; wax; hairs; press; noise; Clouds.warm(); Bark.warm(); Sprite.clumps; Sprite.waves; Sprite.wisps; Sprite.sparks; Sprite.bubble; Stone.warm(); Fields.scraps; Sprite.tufts; Sprite.leaf; Sprite.birds; sheet; Sprite.blades; Sprite.blossom; Sprite.heart; Sprite.dot; for (b in Brush.all(1f)) b.stamp?.let { Stamps.of(it) } }
 
     /** 512 x 512 paper heights, 0..1. */
     val paper: FloatArray by lazy {

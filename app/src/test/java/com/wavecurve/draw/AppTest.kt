@@ -81,7 +81,7 @@ class AppTest {
         assertTrue(Color.green(colorAt(500f, 300f)) < 80); assertTrue(Color.green(colorAt(500f, 330f)) < 80); assertEquals(-1, colorAt(500f, 400f))
         a.closePanel(); a.toggle("pen") { penPanel(a, it) }; com.wavecurve.draw.ui.StrokeSample.settle(); settle()
         val all = images(a.window.decorView); println("pen panel opened in %.0f ms, %d previews".format(open, all.size))
-        assertEquals(51, all.size); all.forEach { assertNotNull(it.drawable) }
+        assertEquals(99, all.size); all.forEach { assertNotNull(it.drawable) }
         val b = a.brushes.first { it.id == "ink" }; val shown = all.first { (it.tag as String).startsWith("ink ") }
         val now = (shown.drawable as android.graphics.drawable.BitmapDrawable).bitmap
         assertTrue(now.sameAs(com.wavecurve.draw.ui.StrokeSample.render(b, com.wavecurve.draw.ui.Aero.INK, now.width, now.height, com.wavecurve.draw.ui.Aero.d * 11f)))
@@ -172,7 +172,7 @@ class AppTest {
     }
     private fun c2() { c.pause().stop() }
 
-    private fun find(v: View, d: String): View? { if (v.contentDescription?.toString() == d && v.isShown) return v; if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), d)?.let { return it }; return null }
+    private fun find(v: View, d: String): View? { if ((v.contentDescription?.toString() == d || v is android.widget.TextView && v.text.toString() == d) && v.isShown) return v; if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), d)?.let { return it }; return null }
     private fun tap(d: String) { (find(a.window.decorView, d) ?: error("no '$d'")).performClick(); settle(60) }
 
     @Test fun gradientLayerIsMadeShapedAndErased() {
@@ -192,17 +192,17 @@ class AppTest {
     }
 
     @Test fun poseLiesOverTheDrawing() {
-        val d = a.doc!!; val q = d.pose; guide = POSE; tap("Perspective and mirror"); assertTrue(a.canvas.editPose); tap("Whole figure"); tap("Pose 3"); assertTrue(q.on); assertEquals(2, q.id)
+        val d = a.doc!!; val q = d.pose; guide = POSE; tap("Perspective, figures and filters"); assertTrue(a.canvas.editPose); tap("Whole figure"); tap("Pose 3"); assertTrue(q.on); assertEquals(2, q.id)
         val x = q.cx; val y = q.cy; val cx = a.canvas.sx(x, y); val cy = a.canvas.sy(x, y); pen(P(cx, cy), P(cx + 120, cy + 60)); assertEquals(x + 120 / a.canvas.zoom, q.cx, 4f); assertEquals("nothing is painted", 0, tiles()); assertFalse(d.history.canUndo)
         val v = (0..4).first { it != q.view && Poses.has(q.id, it) }; tap("View and opacity"); tap(Poses.VIEWS[v]); assertEquals(v, q.view); tap("Flip"); assertTrue(q.flip); a.closePanel(); assertFalse(a.canvas.editPose)
         // drawing goes on underneath, and the figure is not part of the picture
         assertNull(d.contentBounds()); pen(P(100f, 1500f), P(900f, 1500f)); assertTrue(tiles() > 0); val b = d.contentBounds()!!; assertTrue(b.height() < 60)
         a.saveNow(false); a.storage.flush(); val back = a.storage.load(d.dir.name, 99)!!; assertTrue(back.pose.on); assertEquals(q.cx, back.pose.cx, .01f); assertEquals(v, back.pose.view)
-        tap("Perspective and mirror"); tap("Make it a layer"); assertFalse(q.on); assertEquals(2, d.layers.size); assertTrue(d.activeLayer.tiles.isNotEmpty()); assertTrue(d.contentBounds()!!.height() > 300); a.undo(); assertEquals(1, d.layers.size); guide = 0
+        tap("Perspective, figures and filters"); tap("Make it a layer"); assertFalse(q.on); assertEquals(2, d.layers.size); assertTrue(d.activeLayer.tiles.isNotEmpty()); assertTrue(d.contentBounds()!!.height() > 300); a.undo(); assertEquals(1, d.layers.size); guide = 0
     }
 
     @Test fun figureCanBeMoved() {
-        com.wavecurve.draw.ui.Studio.patient = true; val d = a.doc!!; val q = d.pose; val c = a.canvas; guide = POSE; tap("Perspective and mirror"); tap("Woman"); tap("Pose 1"); assertTrue(q.on && q.solid); assertFalse(q.doll.male)
+        com.wavecurve.draw.ui.Studio.patient = true; val d = a.doc!!; val q = d.pose; val c = a.canvas; guide = POSE; tap("Perspective, figures and filters"); tap("Woman"); tap("Pose 1"); assertTrue(q.on && q.solid); assertFalse(q.doll.male)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(2, java.util.concurrent.TimeUnit.SECONDS); a.storage.flush(); assertTrue("saved by itself", a.storage.load(d.dir.name, 99)!!.pose.solid)
         fun at(g: Doll.Grip) = q.doll.seen(q.doll.spot(g), q.unit * c.zoom, c.sx(q.cx, q.cy), c.sy(q.cx, q.cy), q.angle + d.view.angle)
         // a hand is pulled up; it follows the pen, and nothing is painted
@@ -219,7 +219,27 @@ class AppTest {
         val h = at(Doll.Grip.PELVIS); pen(P(h.x, h.y), P(h.x + 10, h.y + 40)); assertEquals(h.y + 40, at(Doll.Grip.PELVIS).y, 6f); d.view.angle = 0f; d.view.zoom = 1f; a.closePanel(); assertNull(c.figure.grip)
         // it is kept with the drawing, is not part of it, and becomes lines when asked to
         assertNull(d.contentBounds()); a.saveNow(false); a.storage.flush(); val back = a.storage.load(d.dir.name, 99)!!.pose; assertTrue(back.on && back.solid && back.doll.male); assertEquals(q.doll.place[Dolls.HAND].x, back.doll.place[Dolls.HAND].x, .001f)
-        tap("Perspective and mirror"); tap("Make it a layer"); assertFalse(q.on); assertEquals(2, d.layers.size); assertTrue(d.contentBounds()!!.height() > 300); tap("Undo"); assertEquals(1, d.layers.size); guide = 0
+        tap("Perspective, figures and filters"); tap("Make it a layer"); assertFalse(q.on); assertEquals(2, d.layers.size); assertTrue(d.contentBounds()!!.height() > 300); tap("Undo"); assertEquals(1, d.layers.size); guide = 0
+    }
+
+    @Test fun faceLiesOverTheDrawing() {
+        com.wavecurve.draw.ui.Studio.patient = true; val d = a.doc!!; val f = d.face; val c = a.canvas; guide = FACE; tap("Perspective, figures and filters"); assertTrue(c.editFace); assertFalse(f.on); shot("faceapp_0.png"); tap("Girl"); assertTrue(f.on); shot("faceapp_1.png")
+        for ((i, n) in listOf("Girl", "Boy", "Child", "Grown-up F", "Grown-up M").withIndex()) { tap(n); assertEquals(i, f.visage) }
+        shot("faceapp_2.png"); tap("Undo"); assertEquals(3, f.visage); tap("Undo"); tap("Undo"); assertEquals(1, f.visage); tap("Redo"); assertEquals(2, f.visage); assertFalse(d.history.canUndo)
+        fun slide(n: String, x: Float) { val v = find(a.window.decorView, n) ?: error("no '$n'"); val t = SystemClock.uptimeMillis(); fun ev(k: Int, px: Float) { val e = MotionEvent.obtain(t, t, k, px, v.height * .7f, 0); v.dispatchTouchEvent(e); e.recycle() }; ev(0, v.width / 2f); for (i in 1..8) ev(2, v.width * (.5f + (x - .5f) * i / 8)); ev(1, v.width * x); settle(60) }
+        // every part of the face has its sliders, and undo takes a change back
+        tap("Shape"); for ((k, n) in Trait.PAGES.withIndex()) { tap(n); for (t in Trait.entries.filter { it.page == k }) { val was = f[t]; val to = if (was > .3f) .3f else .9f; slide(t.label, to); assertNotEquals(t.label, was, f[t], .1f); tap("Undo"); assertEquals(t.label, was, f[t], .001f) }; shot("faceapp_shape$k.png") }
+        slide("Neck length", .9f); assertTrue(f[Trait.NECK] > .6f); slide("Neck length", .52f); assertEquals("the middle holds on", 0f, f[Trait.NECK], 0f); slide("Neck length", .8f); assertEquals(-1, f.visage)
+        tap("Mood"); shot("faceapp_mood0.png"); tap("Laughing"); assertEquals(2, f.mood); slide("Look sideways", .9f); assertTrue(f.look > .5f); slide("Lids", .3f); shot("faceapp_mood.png")
+        // the pen turns it; the beads below move and size it. Nothing is painted
+        val y = f.yaw; val w = c.width / 2f; pen(P(w, 300f), P(w + 200, 300f)); assertTrue("${f.yaw} from $y", kotlin.math.abs(f.yaw - y) > .4f); val dp = com.wavecurve.draw.ui.Aero.d; fun x(): Float { return c.sx(f.cx, f.cy) }; fun yy(): Float { return c.sy(f.cx, f.cy) }
+        fun foot() = minOf(yy() + .205f * f.unit * c.zoom + 8 * dp, c.height - 40 * dp)
+        val x0 = x(); val y0 = yy(); pen(P(x0 - 22 * dp, foot()), P(x0 - 22 * dp + 60, foot() - 40)); assertEquals(x0 + 60, x(), 6f); assertEquals(y0 - 40, yy(), 6f); val s = f.scale; pen(P(x() + 22 * dp, foot()), P(x() + 22 * dp, foot() - 120)); assertTrue(f.scale < s * .9f); assertEquals(0, tiles()); assertFalse(d.history.canUndo)
+        tap("View"); tap("Side"); assertEquals(-1.5708f, f.yaw, .001f); shot("faceapp_view.png"); slide("Turn", .5f); assertEquals(0f, f.yaw, .15f); tap("Three quarters"); tap("Lines"); tap("Box"); assertTrue(f.box); tap("Thirds"); slide("Line width", .8f); shot("faceapp_lines.png"); val o = f.other; tap("Flip"); assertNotEquals(o, f.other)
+        a.closePanel(); assertFalse(c.editFace); shot("faceapp_draw.png")
+        // drawing goes on underneath, and the head is not part of the picture, but kept with it
+        assertNull(d.contentBounds()); pen(P(100f, 1500f), P(900f, 1500f)); assertTrue(tiles() > 0); assertTrue(d.contentBounds()!!.height() < 60); a.saveNow(false); a.storage.flush(); val back = a.storage.load(d.dir.name, 99)!!.face; assertTrue(back.on && back.box); assertEquals(f.cx, back.cx, .01f); assertEquals(f[Trait.NECK], back[Trait.NECK], .001f); assertEquals(2, back.mood)
+        tap("Perspective, figures and filters"); assertTrue(c.editFace); tap("Make it a layer"); assertFalse(f.on); assertEquals(2, d.layers.size); assertEquals("Face", d.activeLayer.name); assertTrue(d.contentBounds()!!.height() > 300); a.closePanel(); shot("faceapp_layer.png"); tap("Undo"); assertEquals(1, d.layers.size); guide = 0
     }
 
     /** A quick stroke the way an S Pen reports it: every 4 ms, pressed within [rise], let go within [fall] while the hand still moves. */

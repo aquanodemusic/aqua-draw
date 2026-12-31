@@ -20,8 +20,8 @@ android {
         applicationId = (findProperty("appId") as String?) ?: "com.wavecurve.aquadraw"
         minSdk = 30
         targetSdk = 36
-        versionCode = 34
-        versionName = "3.9"
+        versionCode = 41
+        versionName = "4.4.2"
     }
 
     signingConfigs {
@@ -57,6 +57,8 @@ android {
             all { it.maxHeapSize = "2g"; it.testLogging.showStandardStreams = true }
         }
     }
+    // G'MIC is the only native library; packed, it takes less than half the room
+    packaging { jniLibs { useLegacyPackaging = true } }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
 }
 

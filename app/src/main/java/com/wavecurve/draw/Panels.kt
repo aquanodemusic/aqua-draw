@@ -39,11 +39,16 @@ fun chip(a: MainActivity, s: String, on: Boolean = false, click: () -> Unit): Te
 
 /** Pens, presets, or how pressure works. */
 private var penTab = 0
-private var penScroll = 0
+private var penScroll = 0; private var penRows = 2; private var mixScroll = 0; private var mixRows = 2
+/** What is being looked for among the pens, null while nobody looks, and the only kind of pens to look at. */
+internal var penFind: String? = null; private var findKind: Family? = null
+private val FAMILIES = intArrayOf(R.drawable.ic_pen, R.drawable.ic_paintbrush, R.drawable.ic_crayon, R.drawable.ic_oil, R.drawable.ic_tone, R.drawable.ic_leaf, R.drawable.ic_blocks, R.drawable.ic_heart, R.drawable.ic_pointer, R.drawable.ic_filter)
+/** How wide the picture of a pen is: five of them next to each other, or as many as fit if the panel has another width. */
+private fun penWide(a: MainActivity): Int { val n = (a.panelContent / dp(if (a.panelContent < dp(300)) 62 else 66)).coerceIn(3, 5); return (a.panelContent - dp(6) * 4) / n - dp(2) }
 
 /** Draws the pen previews in the background before they are first looked at. */
 fun preparePens(a: MainActivity) {
-    val w = (a.panelContent - dp(6) * 4) / 5 - dp(6)   // as wide as in the panel
+    val w = penWide(a) - dp(4)   // as wide as in the panel
     if (w > 0) a.brushes.filter { !it.erases }.forEach { StrokeSample.show(ImageView(a), it, if (it === a.activePen) Aero.ON else Aero.INK, w, dp(34), dp(11f)) }
     StrokeSample.warm()
 }
@@ -59,14 +64,18 @@ fun penPanel(a: MainActivity, p: Panel) {
         a.buildStrip(); again() } }, LinearLayout.LayoutParams(dp(44), dp(44)))
 
     if (b.erases) { if (penTab == 1) penTab = 0; p.tabs(Segments(a, listOf("Eraser", "Pressure"), selected = if (penTab == 2) 1 else 0) { penTab = it * 2; again() }) }
-    else p.tabs(Segments(a, listOf("Pens", "Presets", "Pressure"), selected = penTab) { penTab = it; again() })
+    else p.tabs(Segments(a, listOf("Pens", "Presets", "Pressure", "Mix"), selected = penTab, fit = true) { penTab = it; again() })
     if (penTab == 2) { pressurePart(a, p, b); return }
-    val showPresets = penTab == 1
+    val showPresets = penTab == 1; val mixing = penTab == 3 && !b.erases
+    if (mixing && !b.mixes) { p.add(label(a, "${b.label} changes paint that is already there. Choose a pen that paints, then this one can be added to it.", 14f, false, Aero.INK_SOFT).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) }, 4); return }
     if (!b.erases) {
-        // two rows that go on to the side; a little of the next pen always peeps in
-        val gap = dp(5); val w = (a.panelContent - dp(6) * 4) / 5 - dp(2); val strip = LinearLayout(a); var column: LinearLayout? = null; var chosen: View? = null
+        // rows that go on to the side, two of them unless the panel has another size; a little of the next pen always peeps in
+        p.grows = true
+        val gap = dp(5); val seeks = penFind != null && !showPresets; val w = if (seeks) (a.panelContent * .305f).toInt() else penWide(a); val strip = LinearLayout(a); var column: LinearLayout? = null; var chosen: View? = null
+        val rows = if (a.panelHigh == 0) 2 else ((a.panelHigh - dp(if (p.narrow) 270 else 222) + (if (showPresets) dp(36) else 0)) / dp(if (showPresets || mixing || penFind != null) 63 else 48)).coerceIn(2, 8)
+        val starts = java.util.EnumMap<Family, View>(Family::class.java)
         fun put(c: View, h: Int) {
-            val col = column?.takeIf { it.childCount < 2 } ?: LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { column = it; strip.addView(it, LinearLayout.LayoutParams(w, WRAP_CONTENT).apply { rightMargin = gap }) }
+            val col = column?.takeIf { it.childCount < rows } ?: LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { column = it; strip.addView(it, LinearLayout.LayoutParams(w, WRAP_CONTENT).apply { rightMargin = gap }) }
             col.addView(c, LinearLayout.LayoutParams(w, h).apply { if (col.childCount > 0) topMargin = gap })
         }
         fun cell(name: String, sample: Brush, on: Boolean, ink: Int, star: Boolean, named: Boolean, use: () -> Unit) {
@@ -74,20 +83,55 @@ fun penPanel(a: MainActivity, p: Panel) {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Gel(if (on) Gel.Kind.AQUA else Gel.Kind.CLEAR, dp(14f)); isClickable = true; isFocusable = true
                 contentDescription = name + if (star) ", starting pen" else ""; tooltipText = name; isSelected = on; setPadding(dp(3), dp(4), dp(3), dp(4)); setOnClickListener { use() }
             }
-            c.addView(ImageView(a).apply { StrokeSample.show(this, sample, if (on) Aero.ON else ink, w - dp(4), dp(34), dp(11f)) }, LinearLayout.LayoutParams(w - dp(4), dp(34)))
+            c.addView(ImageView(a).apply { StrokeSample.show(this, sample, if (on) Aero.ON else ink, w - dp(4), dp(34), dp(if (mixing) 18f else 11f)) }, LinearLayout.LayoutParams(w - dp(4), dp(34)))
             if (star) c.foreground = android.graphics.drawable.LayerDrawable(arrayOf(a.getDrawable(R.drawable.ic_heart_small)!!.mutate().apply { setTint(if (on) Aero.ON else 0xFFE0457B.toInt()) })).apply {
                 setLayerSize(0, dp(11), dp(11)); setLayerGravity(0, Gravity.TOP or Gravity.END); setLayerInset(0, 0, dp(6), dp(6), 0)
             }
             if (named) c.addView(label(a, name, 12f, true, if (on) Aero.ON else Aero.INK).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER })
             put(c, dp(if (named) 58 else 43)); if (on) chosen = column
         }
-        if (!showPresets) a.brushes.filter { !it.erases }.forEach { x -> cell(x.label, x, x === b, Aero.INK, false, false) { a.useBrush(x); again() } }
+        fun fits(x: Brush) = !seeks || (findKind == null || x.family == findKind) && x.answers(penFind!!)
+        fun fill() {
+        strip.removeAllViews(); column = null; chosen = null; starts.clear()
+        if (mixing) {
+            // every pen as it looks together with the first one, those that change paint before all others
+            val now = b.mate
+            if (!seeks) cell("Alone", b.twin().apply { mate = null; runs = 0f }, now == null, Aero.INK, false, true) { b.mate = null; a.buildStrip(); again() }
+            for (k in MIXED) a.brushes.filter { it.joins && it.family == k && fits(it) }.forEach { x ->
+                val on = now?.pen?.id == x.id
+                cell(x.label, b.twin().apply { mate = if (on) now else Mate.with(x); runs = 0f }, on, Aero.INK, false, true) { if (!on) { b.mate = Mate.with(x, now?.much ?: .6f, now?.wide ?: 1f); a.buildStrip(); again() } }; starts.getOrPut(k) { column!! }
+            }
+        } else if (!showPresets) a.brushes.filter { !it.erases && fits(it) }.forEach { x -> cell(x.label, x, x === b, Aero.INK, false, seeks) { a.useBrush(x); again() }; starts.getOrPut(x.family) { column!! } }
         else a.settings.presets.forEach { q ->
             val look = Brush.all(Aero.d).first { it.id == q.brush }.apply { fromJson(q.state) }
             cell(q.name, look, q === a.preset, q.color ?: Aero.INK, q.id == a.settings.startup, true) { a.usePreset(q); again() }
         }
-        val side = hscroll(a, strip); side.overScrollMode = View.OVER_SCROLL_NEVER; p.add(side, 4)
-        val at = penScroll; side.post { side.scrollTo(at, 0); chosen?.let { if (it.left < at || it.right > at + side.width) side.scrollTo(it.left - w, 0) }; side.setOnScrollChangeListener { _, x, _, _, _ -> penScroll = x } }
+        if (seeks && strip.childCount == 0) strip.addView(label(a, "No pen like that", 14f, color = Aero.INK_SOFT).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(a.panelContent, dp(58)))
+        }
+        fill()
+        val side = hscroll(a, strip); side.overScrollMode = View.OVER_SCROLL_NEVER; if (seeks) side.minimumHeight = dp(58) * rows + gap * (rows - 1)   // it does not jump while one types
+        // a slim bar with the kinds of pens: a tap goes there, and it shows where one is
+        val kinds = ArrayList<IconButton>(); val order = if (mixing) MIXED else Family.entries; var aim: Family? = if (mixing) b.mate?.pen?.family ?: MIXED[0] else b.family
+        fun mark(x: Int) { val here = if (seeks) findKind else aim ?: order.lastOrNull { (starts[it] ?: return@lastOrNull false).left <= x + w / 2 }; kinds.forEachIndexed { i, v -> val on = order[i] == here; if (v.isSelected != on) v.isSelected = on } }
+        if (!showPresets) {
+            val bar = LinearLayout(a); val each = max(dp(30), a.panelContent / (Family.entries.size + 1))
+            bar.addView(IconButton(a, R.drawable.ic_search, "Search the pens", glyph = 17f).apply { isSelected = seeks; setOnClickListener { penFind = if (seeks) null else ""; findKind = null; again() } }, LinearLayout.LayoutParams(each, dp(32)))
+            for (k in order) bar.addView(IconButton(a, FAMILIES[k.ordinal], k.label, glyph = 17f).apply { kinds.add(this); setOnClickListener {
+                // while one looks for something, only this kind is shown
+                if (seeks) { findKind = if (findKind == k) null else k; fill(); mark(0); side.scrollTo(0, 0); return@setOnClickListener }
+                // the lenses lead straight to all effects by name
+                if (k == Family.EFFECTS && !mixing && b.family != k) { a.useBrush(a.brushes.first { it.tip == Tip.FILTER }); again(); return@setOnClickListener }
+                aim = k; mark(0); starts[k]?.let { side.smoothScrollTo(it.left, 0) } } }, LinearLayout.LayoutParams(each, dp(32)))
+            p.add(hscroll(a, bar), 0)
+            if (seeks) { val f = field(a, penFind!!, "Search ${a.brushes.count { !it.erases }} pens").apply { addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable) { penFind = e.toString(); fill(); side.scrollTo(0, 0) }
+                override fun beforeTextChanged(x: CharSequence?, i: Int, j: Int, k: Int) {}
+                override fun onTextChanged(x: CharSequence?, i: Int, j: Int, k: Int) {} }) }; p.add(f, 6); if (penFind!!.isEmpty() && findKind == null) a.showKeyboard(f) }
+        }
+        side.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_MOVE) { aim = null; mark(side.scrollX) }; false }
+        p.add(side, if (showPresets) 4 else if (seeks) 8 else 2)
+        val at = if (mixing) mixScroll else penScroll; side.post { if ((if (mixing) mixRows else penRows) != rows) { if (mixing) mixRows = rows else penRows = rows } else side.scrollTo(at, 0); chosen?.let { if (it.left < side.scrollX || it.right > side.scrollX + side.width) side.scrollTo(it.left - w, 0) }; mark(side.scrollX); side.setOnScrollChangeListener { _, x, _, _, _ -> if (mixing) mixScroll = x else penScroll = x; mark(x) } }
+        if (mixing) { mixPart(a, p, b, ::again); return }
         val now = a.preset
         if (showPresets && now != null) {
             fun act(i: Int, n: String, on: Boolean = false, f: () -> Unit) = IconButton(a, i, n, true, 19f).apply { isSelected = on; setOnClickListener { f() } }.size(dp(46), dp(46))
@@ -102,10 +146,21 @@ fun penPanel(a: MainActivity, p: Panel) {
                 }, gap = 4, weights = floatArrayOf(1f, 0f, 0f, 0f, 0f)), 8)
         }
     }
-    val soft = if (b.tip == Tip.CLOUD || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.BARK || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.CUMULUS || b.tip == Tip.CROWN || !b.tip.toned && b.tip != Tip.SPATTER && b.tip != Tip.WARP && b.tip != Tip.LINER && b.tip != Tip.LEAD) AeroSlider(a, "Softness", 0f, 1f, b.softness, format = ::percent).apply { onChange = { b.softness = it } } else null
+    if (b.tip == Tip.FILTER) effectPart(a, p, b, ::again)
+    val soft = if (b.tip == Tip.CLOUD || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.BARK || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.CUMULUS || b.tip == Tip.CROWN || !b.tip.toned && b.tip != Tip.SPATTER && b.tip != Tip.WARP && b.tip != Tip.LINER && b.tip != Tip.LEAD && b.tip != Tip.WEB && b.tip != Tip.SHAPE && b.stamp == null) AeroSlider(a, "Softness", 0f, 1f, b.softness, format = ::percent).apply { onChange = { b.softness = it } } else null
     val firm = AeroSlider(a, if (b.tip.reworks) "Amount" else "Opacity", .02f, 1f, b.opacity, format = ::percent).apply { onChange = { b.opacity = it } }
     p.add(if (soft != null) row(a, firm, soft, gap = 20) else firm, 8)
     if (b.tip == Tip.BLUR || b.tip == Tip.SMUDGE) p.add(AeroSlider(a, if (b.tip == Tip.BLUR) "Strength" else "Length", 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, 2)
+    fun degrees(v: Float) = "${v.roundToInt()}°"
+    if (b.tip == Tip.STAMP || b.tip == Tip.MIX || b.tip == Tip.WEB) p.add(AeroSlider(a, if (b.tip == Tip.STAMP) "Density" else if (b.tip == Tip.MIX) "Wetness" else "Threads", 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, 2)
+    if (b.tip == Tip.WEB) p.add(Segments(a, listOf("From point to point", "Sketchy"), selected = b.form) { b.form = it }, 8)
+    if (b.tip == Tip.TONE || b.tip == Tip.HATCH) {
+        p.add(if (b.tip == Tip.TONE) Segments(a, listOf("Dots", "Lines", "Crossed", "Sand"), selected = b.form) { b.form = it } else Segments(a, listOf("One way", "By pressure", "Crossed"), selected = b.form) { b.form = it }, 8)
+        p.add(row(a, AeroSlider(a, if (b.tip == Tip.TONE) "Darkness" else "Line width", .05f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } },
+            AeroSlider(a, if (b.tip == Tip.TONE) "Size of the dots" else "Distance", .3f, 5f, b.grainSize, true) { percent(it) }.apply { onChange = { b.grainSize = if (abs(it - 1f) < .06f) 1f else it } }, gap = 20), 2)
+        p.add(AeroSlider(a, "Angle", 0f, 180f, b.angle, format = ::degrees).apply { onChange = { b.angle = it.roundToInt().toFloat() } }, 2)
+    }
+    if (b.tip == Tip.CLONE) { p.add(Segments(a, listOf("From this layer", "From all layers"), selected = b.form) { b.form = it }, 8); p.add(chip(a, "Choose what to copy") { a.canvas.aimClone(); a.closePanel(); a.say("Tap what should be copied") }, 8, dp(36)) }
     if (b.tip == Tip.CLOUD) p.add(Segments(a, listOf("Towering", "Heaps", "Silver lining", "Banks", "Scraps", "Mist"), listOf(R.drawable.ic_cl_tower, R.drawable.ic_cl_heap, R.drawable.ic_cl_silver, R.drawable.ic_cl_bank, R.drawable.ic_cl_scraps, R.drawable.ic_cl_mist), Math.round(b.amount * 5)) { b.amount = it / 5f; again() }, 8)
     if (b.tip == Tip.PALM) p.add(Segments(a, listOf("Palm", "Banana", "Areca"), listOf(R.drawable.ic_palm, R.drawable.ic_banana, R.drawable.ic_areca), Math.round(b.amount * 2)) { b.amount = it / 2f; again() }, 8)
     if (b.tip == Tip.BARK) p.add(Segments(a, listOf("Palm", "Jungle", "Old bark"), listOf(R.drawable.ic_tr_palm, R.drawable.ic_tr_jungle, R.drawable.ic_trunk), Math.round(b.amount * 2)) { b.amount = it / 2f; again() }, 8)
@@ -117,6 +172,7 @@ fun penPanel(a: MainActivity, p: Panel) {
     if (b.tip == Tip.IRON) { p.add(row(a, AeroSlider(a, "Rust", 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, AeroSlider(a, "Width of the waves", .4f, 4f, b.grainSize, true) { percent(it) }.apply { onChange = { b.grainSize = it } }, gap = 20), 2); p.add(Segments(a, listOf("Waves along", "Waves across"), selected = b.form) { b.form = it }, 8) }
     if (b.tip == Tip.CUMULUS || b.tip == Tip.CROWN || b.tip == Tip.NET || b.tip == Tip.SURF) p.add(AeroSlider(a, when (b.tip) { Tip.CUMULUS -> "Sunlight"; Tip.CROWN -> "Size of the leaves"; Tip.NET -> "Lying flat"; else -> "Foam" }, 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, 2)
     if (b.tip == Tip.WASH || b.tip == Tip.VEIL || b.tip == Tip.LINER || b.tip == Tip.SPRINKLE || b.tip == Tip.STAIN || b.tip == Tip.SPLASH || b.tip == Tip.GLOW) p.add(AeroSlider(a, when (b.tip) { Tip.WASH -> "Pigment lines"; Tip.VEIL -> "Streaks"; Tip.LINER -> "Roughness"; Tip.SPRINKLE -> "Size of the dots"; Tip.STAIN -> "Size of the stains"; Tip.SPLASH -> "Drops"; else -> "Brightness" }, 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, 2)
+    if (b.tip == Tip.FLOW) { p.add(row(a, AeroSlider(a, "How far it runs", 0f, 1f, b.amount, format = ::percent).apply { onChange = { b.amount = it } }, frillSlider(a, b), gap = 20), 2); p.add(gritSliders(a, b), 2); p.add(Segments(a, listOf("Into all paint", "Only into wet paint"), selected = b.form) { b.form = it }, 8) }
     if (b.tip == Tip.CANVAS) p.add(AeroSlider(a, "Size of the threads", .5f, 4f, b.grainSize, true) { percent(it) }.apply { onChange = { b.grainSize = if (abs(it - 1f) < .06f) 1f else it } }, 2)
     if (b.tip == Tip.ENHANCE) { p.add(Segments(a, listOf("Hue", "Saturation", "Brightness"), selected = b.form) { b.form = it }, 8); p.add(Segments(a, Brush.STEPS.map { "%+d %%".format(it) }, selected = Math.round(b.amount * (Brush.STEPS.size - 1))) { b.amount = it / (Brush.STEPS.size - 1f) }, 8) }
     if (b.tip == Tip.FRUIT) p.add(Segments(a, listOf("Single", "Berries", "Grapes"), selected = Math.round(b.amount * 2)) { b.amount = it / 2f; again() }, 8)
@@ -125,7 +181,12 @@ fun penPanel(a: MainActivity, p: Panel) {
     if (b.tip == Tip.WINDOWS) p.add(Segments(a, listOf("Windows", "Balconies"), listOf(R.drawable.ic_windows, R.drawable.ic_balcony), b.form) { b.form = it; again() }, 8)
     if (b.tip == Tip.WARP) p.add(Segments(a, listOf("Push", "Grow", "Shrink", "Twirl", "Restore"), selected = Math.round(b.amount * 4)) { b.amount = it / 4f }, 8)
     if (b.tip == Tip.NIB) p.add(AeroSlider(a, "Angle", 0f, 1f, b.amount) { "${(it * 180).roundToInt()}°" }.apply { onChange = { b.amount = it } }, 2)
-    if (!b.erases && !b.tip.reworks && b.tip != Tip.GLOW) {
+    b.mate?.let { m -> p.add(row(a, chip(a, "With ${m.pen.label}, ${percent(m.much)}") { penTab = 3; again() }, View(a).size(1, 1), weights = floatArrayOf(0f, 1f)), 8) }
+    if (b.mixes) {
+        p.add(AeroSwitch(a, "Runs like watercolor", null, b.runs > 0f) { b.runs = if (it) .5f else 0f; a.buildStrip(); again() }, 4)
+        if (b.runs > 0f) { p.add(row(a, AeroSlider(a, "How far it runs", .02f, 1f, b.runs, format = ::percent).apply { onChange = { b.runs = it } }, frillSlider(a, b), gap = 20), 2); p.add(gritSliders(a, b), 2) }
+    }
+    if (!b.erases && !b.tip.reworks && b.tip != Tip.GLOW && b.tip != Tip.FLOW) {
         val modes = LinearLayout(a).apply { isBaselineAligned = false }
         fun fill() {
             modes.removeAllViews()
@@ -135,6 +196,32 @@ fun penPanel(a: MainActivity, p: Panel) {
         p.add(hscroll(a, modes), 8)
     }
 }
+
+/** The kinds of pens in the order in which they are offered as the second one. */
+private val MIXED = listOf(Family.CHANGES, Family.EFFECTS) + (Family.entries - Family.CHANGES - Family.EFFECTS)
+
+/** What the second pen does, and how much of it. */
+private fun mixPart(a: MainActivity, p: Panel, b: Brush, again: () -> Unit) {
+    val m = b.mate
+    if (m == null) { p.add(label(a, "A second pen works on everything ${b.label} paints: it can blur, move or lend it its texture.", 14f, false, Aero.INK_SOFT).apply { setPadding(dp(4), 0, dp(4), dp(6)) }, 8); return }
+    val q = m.pen; val wide = (a.panelContent - dp(10)) / 2; val look = ImageView(a).apply { contentDescription = "${b.label} with ${q.label}" }
+    fun show() = StrokeSample.show(look, b, Aero.INK, wide, dp(58), dp(22f))
+    fun done() { show(); a.buildStrip() }
+    show()
+    p.add(row(a, look, TryPad(a, b, a.canvas.smoother, { a.canvas.color }) {}, gap = 10), 8, dp(58))
+    val much = AeroSlider(a, "How much", 0f, 1f, m.much, format = ::percent).apply { onChange = { m.much = it; show() }; onRelease = { done() } }
+    p.add(if (m.sized) row(a, much, AeroSlider(a, "Width", Mate.SLIM, Mate.BROAD, m.wide, true, ::percent).apply { onChange = { m.wide = if (abs(it - 1f) < .06f) 1f else it; show() }; onRelease = { done() } }, gap = 20) else much, 4)
+    when (q.tip) {
+        Tip.FILTER -> { p.add(filterChips(a, 1, q.filter.fx, null) { fx -> q.filter = Filtering(fx); done(); again() }, 8); knobs(a, p, q.filter) { show() } }
+        Tip.WARP -> p.add(Segments(a, listOf("Push", "Grow", "Shrink", "Twirl"), selected = (q.amount * 4).roundToInt().coerceAtMost(3)) { q.amount = it / 4f; done() }, 8)
+        Tip.ENHANCE -> { p.add(Segments(a, listOf("Hue", "Saturation", "Brightness"), selected = q.form) { q.form = it; done() }, 8); p.add(Segments(a, listOf("Less", "More"), selected = if (q.amount >= .5f) 1 else 0) { q.amount = it.toFloat(); done() }, 8) }
+        else -> {}
+    }
+}
+
+/** From a calm outline of running paint to a ragged one. */
+private fun gritSliders(a: MainActivity, b: Brush) = row(a, AeroSlider(a, "Graininess", 0f, 1f, b.grit, format = ::percent).apply { onChange = { b.grit = it } }, AeroSlider(a, "Grain size", .5f, 6f, b.gritSize, true) { percent(it) }.apply { onChange = { b.gritSize = if (abs(it - 1f) < .06f) 1f else it } }, gap = 20)
+private fun frillSlider(a: MainActivity, b: Brush) = AeroSlider(a, "Frilly edge", 0f, 1f, b.frill, format = ::percent).apply { onChange = { b.frill = it } }
 
 /** The two things that make a paper: how strong its bumps are and how large. The same for a whole sheet and for the pen. */
 private fun grainSliders(a: MainActivity, crinkle: Float, grain: Float, grab: (Boolean) -> Unit = {}, change: (Float, Float) -> Unit): View {
@@ -163,7 +250,7 @@ private fun pressurePart(a: MainActivity, p: Panel, b: Brush) {
     full = AeroSlider(a, "Full pressure", .5f, most, max(.5f, b.fullest), true, ::px).apply { onChange = { b.span(b.lightest, it, bend); editor.invalidate() }; onRelease = { a.buildStrip() } }
     p.add(row(a, light!!, full!!, gap = 20), 4)
     p.add(TryPad(a, b, a.canvas.smoother, { if (b.erases) Aero.INK_SOFT else a.canvas.color }) { editor.live = it }, 6, dp(58))
-    if (!b.tip.reworks && b.tip != Tip.WATER && b.tip != Tip.CRINKLE && b.tip != Tip.BRISTLE && b.tip != Tip.BARK && b.tip != Tip.GLOSS && b.tip != Tip.PALM && b.tip != Tip.HAIR && b.tip != Tip.OIL && b.tip != Tip.CONCRETE && b.tip != Tip.CRUST && b.tip != Tip.IRON && b.tip != Tip.WASH && b.tip != Tip.VEIL) p.add(AeroSwitch(a, "Pressure opacity", null, b.pressureOpacity) { b.pressureOpacity = it }, 2)
+    if (!b.tip.reworks && b.tip != Tip.FLOW && b.tip != Tip.WATER && b.tip != Tip.CRINKLE && b.tip != Tip.BRISTLE && b.tip != Tip.BARK && b.tip != Tip.GLOSS && b.tip != Tip.PALM && b.tip != Tip.HAIR && b.tip != Tip.OIL && b.tip != Tip.CONCRETE && b.tip != Tip.CRUST && b.tip != Tip.IRON && b.tip != Tip.WASH && b.tip != Tip.VEIL && b.tip != Tip.SHAPE) p.add(AeroSwitch(a, "Pressure opacity", null, b.pressureOpacity) { b.pressureOpacity = it }, 2)
 }
 
 private fun savePreset(a: MainActivity) = a.openSheet("Preset") { p ->
@@ -246,6 +333,7 @@ fun lassoPanel(a: MainActivity, p: Panel) {
     act(R.drawable.ic_transform, "Move, scale and bend the selection") { a.closePanel(); a.paintable()?.let { a.lift(it, null) } }
     act(R.drawable.ic_copy_plus, "Copy to a new layer") { a.copyToLayer() }
     act(R.drawable.ic_adjust, "Colors: hue, saturation, brightness, contrast, duochrome") { a.toggle("tone") { tonePanel(a, it) } }
+    act(R.drawable.ic_filter, "Filters and G'MIC") { a.toggle("filter") { filterPanel(a, it) } }
     act(R.drawable.ic_invert, "Select everything else") { a.choose(d.selection!!.inverted()) }
     act(R.drawable.ic_trash, "Clear what is selected") { a.eraseSelected() }
     act(R.drawable.ic_close, "Deselect") { a.choose(null) }
@@ -321,12 +409,12 @@ fun colorPanel(a: MainActivity, p: Panel, target: Int = a.canvas.color, title: S
     p.add(row(a, now.size(dp(40), dp(40)), old.size(dp(40), dp(40)), label(a, "#", 16f, true, Aero.INK_SOFT), hex, gap = 6, weights = floatArrayOf(0f, 0f, 0f, 1f)), 10)
     val cell = a.panelContent / 8
     if (a.settings.recent.isNotEmpty()) {
-        val r = LinearLayout(a); a.settings.recent.forEach { c -> r.addView(Orb(a, c, "#%06X".format(c and 0xFFFFFF), 13.5f).apply { setOnClickListener { set(c) } }, LinearLayout.LayoutParams(cell, dp(42))) }
+        val r = LinearLayout(a); a.settings.recent.forEach { c -> r.addView(Orb(a, c, "#%06X".format(c and 0xFFFFFF), min(13.5f, cell / Aero.d * .4f)).apply { setOnClickListener { set(c) } }, LinearLayout.LayoutParams(cell, dp(42))) }
         p.add(r, 8)
         p.add(View(a).apply { setBackgroundColor(Aero.t(0xFFB5D9EB.toInt())) }, 4, dp(1))
     }
     for (line in PALETTE.toList().chunked(8)) {
-        val r = LinearLayout(a); line.forEach { c -> r.addView(Orb(a, c, "#%06X".format(c and 0xFFFFFF), 13.5f).apply { setOnClickListener { set(c) } }, LinearLayout.LayoutParams(cell, dp(42))) }
+        val r = LinearLayout(a); line.forEach { c -> r.addView(Orb(a, c, "#%06X".format(c and 0xFFFFFF), min(13.5f, cell / Aero.d * .4f)).apply { setOnClickListener { set(c) } }, LinearLayout.LayoutParams(cell, dp(42))) }
         p.add(r, 2)
     }
 }
@@ -454,6 +542,7 @@ fun layersPanel(a: MainActivity, p: Panel) {
                 icon(R.drawable.ic_alpha, if (l.alphaLock) "Unlock transparency" else "Lock transparency", l.fill == null) { set(l.alphaLock, !l.alphaLock) { l.alphaLock = it }; if (l.alphaLock) a.say("Paint stays inside what is painted") }.apply { isSelected = l.keepsShape },
                 icon(if (l.locked) R.drawable.ic_lock else R.drawable.ic_lock_open, if (l.locked) "Unlock layer" else "Lock layer") { set(l.locked, !l.locked) { l.locked = it } }.apply { isSelected = l.locked },
                 icon(R.drawable.ic_adjust, "Colors: hue, saturation, brightness, contrast, duochrome", !l.locked && l.visible) { a.toggle("tone") { tonePanel(a, it) } },
+                icon(R.drawable.ic_filter, "Filters and G'MIC", !l.locked && l.visible) { a.toggle("filter") { filterPanel(a, it) } },
                 icon(R.drawable.ic_copy, "Duplicate layer") { duplicate(i) },
                 icon(R.drawable.ic_merge, "Merge with the layer below", low != null && !l.locked && !low.locked) { Render.merge(d, i, a.canvas.visible())?.let { d.history.push(it) }; again() },
                 icon(R.drawable.ic_trash, "Delete layer", d.layers.size > 1 && !l.locked) { remove(i) }
@@ -466,7 +555,7 @@ fun layersPanel(a: MainActivity, p: Panel) {
     }
     val paper = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(2), dp(6), dp(2)); background = Gel(Gel.Kind.CLEAR, dp(15f)); isClickable = true; contentDescription = "Paper color" }
     paper.addView(Orb(a, if (d.bare) 0 else d.paper, "Paper color", 14f).apply { isClickable = false; glass = true }, LinearLayout.LayoutParams(dp(38), dp(42)))
-    val named = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(label(a, "Paper", 15f, true)); if (d.bare) addView(label(a, "Transparent", 12.5f, color = Aero.t(0xFF35607E.toInt()))) }
+    val named = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(label(a, "Paper", 15f, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }); if (d.bare) addView(label(a, "Transparent", 12.5f, color = Aero.t(0xFF35607E.toInt()))) }
     paper.addView(named, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
     paper.addView(IconButton(a, R.drawable.ic_sky, "Background sky", true, 20f).apply { isSelected = d.sky.on; setOnClickListener { openSky(a, null) } }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(4) })
     paper.addView(IconButton(a, R.drawable.ic_crinkle, "Paper texture", true, 19f).apply { isSelected = d.grain; setOnClickListener { if (!d.grain) set(false, true) { d.grain = it }; paperTab = 1; a.toggle("paper") { paperPanel(a, it) } } }, LinearLayout.LayoutParams(dp(42), dp(42)))
@@ -587,11 +676,18 @@ fun smoothPanel(a: MainActivity, p: Panel) {
 
 /** Which of the guides is open: vanishing points, mirror, or mannequin. */
 var guide = 0
-internal const val POSE = 3
+internal const val POSE = 3; internal const val FACE = 4; internal const val EFFECTS = 5
+
+/** The pages behind the button for perspective. The filters have a panel of their own, which looks like one more page. */
+internal fun guideTabs(a: MainActivity, now: Int): View = Segments(a, listOf("Perspective", "Mirror", "Spiral", "Pose", "Face", "Filters and G'MIC"), listOf(R.drawable.ic_perspective, R.drawable.ic_mirror, R.drawable.ic_spiral, R.drawable.ic_pose, R.drawable.ic_face, R.drawable.ic_filter), now) {
+    guide = it; swirl = -1
+    if (it == now) {} else if (it == EFFECTS || now == EFFECTS) a.openGuides(true)
+    else { a.canvas.editPoints = it < POSE; a.canvas.editPose = it == POSE; a.canvas.editFace = it == FACE; a.refreshPanel("perspective") { q -> guidesPanel(a, q) } }
+}
 
 fun guidesPanel(a: MainActivity, p: Panel) {
-    p.tabs(Segments(a, listOf("Perspective", "Mirror", "Spiral", "Pose"), listOf(R.drawable.ic_perspective, R.drawable.ic_mirror, R.drawable.ic_spiral, R.drawable.ic_pose), guide) { guide = it; swirl = -1; a.canvas.editPoints = it != POSE; a.canvas.editPose = it == POSE; a.refreshPanel("perspective") { q -> guidesPanel(a, q) } })
-    when (guide) { 0 -> perspectivePanel(a, p); 1 -> mirrorPanel(a, p); 2 -> spiralPanel(a, p); else -> posePanel(a, p) }
+    if (guide > FACE) guide = 0; p.tabs(guideTabs(a, guide))
+    when (guide) { 0 -> perspectivePanel(a, p); 1 -> mirrorPanel(a, p); 2 -> spiralPanel(a, p); POSE -> posePanel(a, p); else -> facePanel(a, p) }
 }
 
 private var poseScroll = 0
@@ -749,19 +845,26 @@ fun textSheet(a: MainActivity, old: String?, done: (String) -> Unit) = a.openShe
     }
     style()
     p.add(box)
-    val fonts = LinearLayout(a).apply { isBaselineAligned = false }
+    val fonts = LinearLayout(a).apply { isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL }; val side = hscroll(a, fonts); var throwAway: View? = null
     fun fill() {
         fonts.removeAllViews()
+        fonts.addView(IconButton(a, R.drawable.ic_font_add, "Load fonts (ttf, otf, zip)", true, 20f).apply { setOnClickListener { a.pickFonts() } }, LinearLayout.LayoutParams(dp(46), dp(40)))
+        // the latest of one's own come first
+        val own = a.fonts.all; val first = a.faces.size - own.size; var chosen: View? = null
+        for (i in own.indices.reversed()) fonts.addView(chip(a, own[i].name, s.font == first + i) { s.font = first + i; fill(); style() }.apply { typeface = own[i].face; textSize = 17f; maxLines = 1; maxWidth = dp(190); ellipsize = android.text.TextUtils.TruncateAt.END; contentDescription = own[i].name; tooltipText = own[i].name; if (s.font == first + i) chosen = this }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
         listOf("Clean", "Serif", "Typewriter", "Casual", "Script", "Narrow").forEachIndexed { i, n ->
-            fonts.addView(chip(a, "Aa", s.font == i) { s.font = i; fill(); style() }.apply { typeface = a.faces[i]; textSize = 17f; contentDescription = n; tooltipText = n }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(38)).apply { if (i > 0) leftMargin = dp(6) })
+            fonts.addView(chip(a, "Aa", s.font == i) { s.font = i; fill(); style() }.apply { typeface = a.faces[i]; textSize = 17f; contentDescription = n; tooltipText = n; if (s.font == i) chosen = this }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
         }
+        throwAway?.visibility = if (s.font >= first) View.VISIBLE else View.GONE
+        side.post { chosen?.let { if (it.left < side.scrollX || it.right > side.scrollX + side.width) side.scrollTo(it.left - dp(52), 0) } }
     }
-    fill()
-    p.add(hscroll(a, fonts), 10)
+    p.add(side, 10)
     val bold = IconButton(a, R.drawable.ic_bold, "Bold", true, 19f).apply { isSelected = s.bold; setOnClickListener { s.bold = !s.bold; isSelected = s.bold; style() } }
     val ital = IconButton(a, R.drawable.ic_italic, "Italic", true, 19f).apply { isSelected = s.italic; setOnClickListener { s.italic = !s.italic; isSelected = s.italic; style() } }
     val al = Segments(a, listOf("Left", "Center", "Right"), listOf(R.drawable.ic_align_left, R.drawable.ic_align_center, R.drawable.ic_align_right), s.align) { s.align = it; style() }
-    p.add(row(a, bold.size(dp(46), dp(46)), ital.size(dp(46), dp(46)), al, gap = 6, weights = floatArrayOf(0f, 0f, 1f)), 10)
+    throwAway = IconButton(a, R.drawable.ic_trash, "Remove this font", true, 19f).apply { setOnClickListener { a.fonts.all.getOrNull(s.font - (a.faces.size - a.fonts.all.size))?.let { a.removeFont(it) } } }
+    p.add(row(a, bold.size(dp(46), dp(46)), ital.size(dp(46), dp(46)), al, throwAway!!.size(dp(46), dp(46)), gap = 6, weights = floatArrayOf(0f, 0f, 1f, 0f)), 10)
+    fill(); a.onFonts = { fill(); style() }
     p.add(gelButton(a, "Done", Gel.Kind.LEAF, R.drawable.ic_check) { val t = box.text.toString().trimEnd(); if (!t.isBlank()) { a.closeSheet(); done(t) } }, 12)
     a.showKeyboard(box)
 }
@@ -832,7 +935,7 @@ fun exportPanel(a: MainActivity, p: Panel) {
     p.add(row(a, wide, label(a, "×", 17f, true, Aero.INK_SOFT), high, label(a, "px", 14f, true, Aero.INK_SOFT), gap = 8, weights = floatArrayOf(1f, 0f, 1f, 0f)), 10)
     p.add(sizes, 8)
     p.add(extra, 8)
-    p.add(row(a, gelButton(a, "Share", Gel.Kind.CLEAR, R.drawable.ic_share) { save(true) }, gelButton(a, "Save", Gel.Kind.LEAF, R.drawable.ic_download) { save(false) }, gap = 10), 10)
+    p.add(row(a, gelButton(a, if (WINDOWS) "Save and show" else "Share", Gel.Kind.CLEAR, if (WINDOWS) R.drawable.ic_folder else R.drawable.ic_share) { save(true) }, gelButton(a, "Save", Gel.Kind.LEAF, R.drawable.ic_download) { save(false) }, gap = 10), 10)
     ratios(); options(); sync(); chips()
     a.frameChanged = { sync() }
 }

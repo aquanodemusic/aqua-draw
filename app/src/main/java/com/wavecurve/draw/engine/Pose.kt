@@ -8,9 +8,13 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+/** Something with steps of its own to go back and forth between. */
+interface Steps { val canUndo: Boolean; val canRedo: Boolean; fun undo(): Boolean; fun redo(): Boolean }
+
 /** An outlined mannequin that lies over the drawing to draw by: one of the pictures in [Poses], or a [Doll] that can be moved. It never ends up in the picture unless it is made a layer. */
-class Pose : Floating() {
+class Pose : Floating(), Steps {
     override val w = Poses.W; override val h = Poses.H
+    override val helper get() = true
     var on = false
     /** Which figure, and from where it is seen (a place in [Poses.VIEWS]). */
     var id = 0; var view = 1
@@ -32,12 +36,12 @@ class Pose : Floating() {
 
     // steps back and forth between poses of the movable figure
     private val past = ArrayDeque<String>(); private val future = ArrayDeque<String>()
-    val canUndo get() = past.isNotEmpty(); val canRedo get() = future.isNotEmpty()
+    override val canUndo get() = past.isNotEmpty(); override val canRedo get() = future.isNotEmpty()
     val state get() = doll.toJson().toString()
     /** To be called with the [state] from before a change. */
     fun remember(before: String) { past.addLast(before); future.clear(); if (past.size > 200) past.removeFirst() }
-    fun undo(): Boolean { val s = past.removeLastOrNull() ?: return false; future.addLast(state); doll.fromJson(JSONObject(s), false); return true }
-    fun redo(): Boolean { val s = future.removeLastOrNull() ?: return false; past.addLast(state); doll.fromJson(JSONObject(s), false); return true }
+    override fun undo(): Boolean { val s = past.removeLastOrNull() ?: return false; future.addLast(state); doll.fromJson(JSONObject(s), false); return true }
+    override fun redo(): Boolean { val s = future.removeLastOrNull() ?: return false; past.addLast(state); doll.fromJson(JSONObject(s), false); return true }
 
     fun toJson(): JSONObject = JSONObject().put("on", on).put("solid", solid).also { if (solid) it.put("doll", doll.toJson()) }.put("id", id).put("view", view).put("strength", strength.toDouble()).put("cx", cx.toDouble()).put("cy", cy.toDouble())
         .put("scale", scale.toDouble()).put("wide", wide.toDouble()).put("tall", tall.toDouble()).put("angle", angle.toDouble()).put("flip", flip)

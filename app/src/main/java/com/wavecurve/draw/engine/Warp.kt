@@ -32,6 +32,11 @@ class Warp(private val doc: Document) {
     private var mode = Mode.PUSH
     private var x = 0f; private var y = 0f; private var p = 0f; private var time = 0L
     var active = false; private set
+    /** For the second pen of a mix: the fresh paint it bends, told tile by tile, instead of its own layer. */
+    internal var origin: ((Long) -> Bitmap?)? = null
+    /** Told about every piece of a tile that changes: left, top, right, bottom. */
+    internal var heard: ((Long, Int, Int, Int, Int) -> Unit)? = null
+    private var far = 0f   // the longest way any paint has gone
 
     companion object {
         private const val STEP = 4; private const val N = TS / STEP
@@ -110,6 +115,7 @@ class Warp(private val doc: Document) {
                 val n = (gy * N + gx) * 2
                 to[n] = (old(iu, iv, 0) * (1 - fu) + old(iu + 1, iv, 0) * fu) * (1 - fv) + (old(iu, iv + 1, 0) * (1 - fu) + old(iu + 1, iv + 1, 0) * fu) * fv + mx
                 to[n + 1] = (old(iu, iv, 1) * (1 - fu) + old(iu + 1, iv, 1) * fu) * (1 - fv) + (old(iu, iv + 1, 1) * (1 - fu) + old(iu + 1, iv + 1, 1) * fu) * fv + my
+                far = max(far, max(abs(to[n]), abs(to[n + 1])))
             }
             fresh.add(key to to); spare.add(c)
         }
@@ -148,7 +154,7 @@ class Warp(private val doc: Document) {
             }
             val key = tileKey(gx shr 6, gy shr 6); if (key != ck) { ck = key; c = field.getOrPut(key) { FloatArray(N * N * 2) } }
             val j = ((gy and 63) * N + (gx and 63)) * 2
-            c[j] = vx; c[j + 1] = vy
+            c[j] = vx; c[j + 1] = vy; far = max(far, max(abs(vx), abs(vy)))
         }
         mark(cx, cy, r)
     }
@@ -161,7 +167,19 @@ class Warp(private val doc: Document) {
         }
     }
 
-    private fun pixels(k: Long): IntArray = source[k] ?: synchronized(source) { source.getOrPut(k) { doc.pixels(layer!!, k)?.let { b -> IntArray(TS * TS).also { Px.read(b, it) } } ?: EMPTY } }
+    private fun below(k: Long): Bitmap? { val o = origin; return if (o != null) o(k) else doc.pixels(layer!!, k) }
+
+    /** The paint below has got more, in the part [d] of one tile. Whatever comes from there is drawn again. */
+    internal fun renew(k: Long, d: IntArray) {
+        source.remove(k); val f = ceil(far).toInt() + 1; val x0 = keyX(k) * TS + d[0] - f; val y0 = keyY(k) * TS + d[1] - f; val x1 = keyX(k) * TS + d[2] + f; val y1 = keyY(k) * TS + d[3] + f
+        for (ty in (y0 shr TS_SHIFT)..((y1 - 1) shr TS_SHIFT)) for (tx in (x0 shr TS_SHIFT)..((x1 - 1) shr TS_SHIFT)) {
+            if ((0..1).none { j -> (0..1).any { i -> field.containsKey(tileKey(tx + i, ty + j)) } }) continue
+            val q = dirty.getOrPut(tileKey(tx, ty)) { intArrayOf(TS, TS, 0, 0) }
+            q[0] = min(q[0], max(0, x0 - tx * TS)); q[1] = min(q[1], max(0, y0 - ty * TS)); q[2] = max(q[2], min(TS, x1 - tx * TS)); q[3] = max(q[3], min(TS, y1 - ty * TS))
+        }
+    }
+
+    private fun pixels(k: Long): IntArray = source[k] ?: synchronized(source) { source.getOrPut(k) { below(k)?.let { b -> IntArray(TS * TS).also { Px.read(b, it) } } ?: EMPTY } }
 
     /** Something bent is still waiting to be drawn. */
     val pending get() = dirty.isNotEmpty()
@@ -178,8 +196,8 @@ class Warp(private val doc: Document) {
             val keys = dirty.keys.asSequence().take(batch).toList(); val done = arrayOfNulls<IntArray>(keys.size)
             val each = java.util.stream.IntStream.range(0, keys.size); (if (keys.size > 1) each.parallel() else each).forEach { done[it] = tile(keys[it], dirty[keys[it]]!!) }
             for ((n, k) in keys.withIndex()) {
-                dirty.remove(k)
-                val px = done[n] ?: continue
+                val d = dirty.remove(k)!!
+                val px = done[n] ?: continue; heard?.invoke(k, d[0] / STEP * STEP, d[1] / STEP * STEP, d[2], d[3])
                 val o = out.getOrPut(k) { Out(doc.pixels(layer!!, k), px, Px.bitmap(TS, TS).apply { setHasMipMap(true) }).also { layer!!.setBitmap(k, it.bmp) } }
                 val g = guard; if (g == null) { Px.write(o.bmp, o.px); o.blank = false } else { val seen = o.px.copyOf(); g.limit(k, o.was, seen); Px.write(o.bmp, seen); o.blank = seen.all { it == 0 } }
                 layer!!.touch(k)
@@ -202,7 +220,7 @@ class Warp(private val doc: Document) {
         }
         val own = pixels(k); val had = out[k]
         if (still && had == null) return null
-        val target = had?.px ?: IntArray(TS * TS).also { a -> doc.pixels(layer!!, k)?.let { Px.read(it, a) } }   // as it is now: earlier strokes may have bent it already
+        val target = had?.px ?: if (origin != null) own.copyOf() else IntArray(TS * TS).also { a -> doc.pixels(layer!!, k)?.let { Px.read(it, a) } }   // as it is now: earlier strokes may have bent it already
         var any = false
         var ck = Long.MIN_VALUE; var src = EMPTY
         for (gy in d[1] / STEP..(d[3] - 1) / STEP) for (gx in d[0] / STEP..(d[2] - 1) / STEP) {

@@ -97,7 +97,7 @@ class SceneryTest {
         tap("Paint it"); assertNull(a.scenery); assertNull(a.canvas.frame); until("painted") { !a.canvas.busy }; assertEquals("the view is as before", view, d.view.zoom, .001f); val made = d.layers.drop(before); println("SCENE painted ${made.map { it.name + " " + it.tiles.size }}"); assertTrue(made.size > 12); assertTrue(made.first { it.name == "Near: fog" }.clip); shot("painted")
         val b = d.contentBounds()!!; assertTrue("$b", abs(b.width() - f.width()) < 260 && abs(b.height() - f.height()) < 260); tap("Layers"); shot("painted_layers"); a.closePanel()
         // three points wait where the walls lead to
-        assertEquals(3, d.perspective.kept); assertEquals(0, d.perspective.count); guide = 0; tap("Perspective and mirror"); tap("3"); assertEquals(3, d.perspective.count); shot("points"); tap("Off"); a.closePanel()
+        assertEquals(3, d.perspective.kept); assertEquals(0, d.perspective.count); guide = 0; tap("Perspective, figures and filters"); tap("3"); assertEquals(3, d.perspective.count); shot("points"); tap("Off"); a.closePanel()
         a.undo(); assertEquals("one step", before, d.layers.size); a.redo(); assertEquals(before + made.size, d.layers.size)
         // it remembers what was looked at last
         a.settings.save(); assertEquals(Place.STREET, Settings(a, a.brushes).scene.place); assertEquals(.7f, Settings(a, a.brushes).scene.mist, .001f); assertEquals(.5f, Settings(a, a.brushes).scene.warm, .001f); assertEquals(0xFFE8A33D.toInt(), Settings(a, a.brushes).scene.paint[Part.LEAF.ordinal])

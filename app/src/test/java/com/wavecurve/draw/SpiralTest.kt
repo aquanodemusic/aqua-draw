@@ -128,7 +128,7 @@ class SpiralTest {
     }
 
     @Test fun page() {
-        val s = a.doc!!.spiral; tap("Perspective and mirror"); tap("Spiral"); shot("page_off"); tap("Rectangle"); shot("page"); tap("Turn and shrink"); tap("Polygon"); shot("page_turn"); s.round = .5f; s.blurEnd = 12f; tap("Star"); a.panel!!.body.let { (it.parent as android.widget.ScrollView).scrollTo(0, 5000) }; shot("page_soft"); tap("Polygon"); tap("Wander to a point"); assertTrue(s.aims); shot("page_point"); tap("Last color"); shot("page_color"); tap("Last color")
+        val s = a.doc!!.spiral; tap("Perspective, figures and filters"); tap("Spiral"); shot("page_off"); tap("Rectangle"); shot("page"); tap("Turn and shrink"); tap("Polygon"); shot("page_turn"); s.round = .5f; s.blurEnd = 12f; tap("Star"); a.panel!!.body.let { (it.parent as android.widget.ScrollView).scrollTo(0, 5000) }; shot("page_soft"); tap("Polygon"); tap("Wander to a point"); assertTrue(s.aims); shot("page_point"); tap("Last color"); shot("page_color"); tap("Last color")
         repeat(3) { tap("Surprise me"); shot("page_dice$it") }; for (i in 0..300) { s.surprise(java.util.Random(i.toLong())); assertTrue(s.copies in 1..Spiral.MOST && s.corners in 3..12) }
         tap("Pose"); assertTrue(a.canvas.editPose); tap("Spiral"); tap("Off"); assertFalse(s.on)
     }

@@ -16,12 +16,15 @@ import java.util.Random
  * A small stamp drawn from a formula: how much paint, how light or dark it is, and how far from the edge, for every
  * point of a square from -1 to 1. Kept in several sizes so that small prints stay clean.
  */
-class Sprite(private val n: Int = 128, private val f: (Float, Float, FloatArray) -> Unit) {
+class Sprite private constructor(private val n: Int, private val f: ((Float, Float, FloatArray) -> Unit)?, given: Array<FloatArray>?) {
+    constructor(n: Int = 128, f: (Float, Float, FloatArray) -> Unit) : this(n, f, null)
+    /** From a picture of [n] x [n] points: how much paint, and how light it is. */
+    constructor(n: Int, paint: FloatArray, shade: FloatArray) : this(n, null, arrayOf(paint, shade, paint))
     class Level(val n: Int, val paint: ByteArray, val shade: ByteArray, val core: ByteArray)
-    @Volatile private var levels: List<Level> = build(n)
-    private var asked = false
+    @Volatile private var levels: List<Level> = if (given != null) shrink(n, given) else build(n, f!!)
+    private var asked = f == null
 
-    private fun build(n: Int): List<Level> {
+    private fun build(n: Int, f: (Float, Float, FloatArray) -> Unit): List<Level> {
         val a = FloatArray(n * n); val s = FloatArray(n * n); val w = FloatArray(n * n); val o = FloatArray(3)
         val fine = if (n > 128) 1 else 2; val part = 1f / (fine * fine)   // large ones are sharp enough with one look per point
         for (y in 0 until n) for (x in 0 until n) {
@@ -29,10 +32,14 @@ class Sprite(private val n: Int = 128, private val f: (Float, Float, FloatArray)
             for (j in 0 until fine) for (i in 0 until fine) { o[0] = 0f; o[1] = .5f; o[2] = 1f; f((x + (i + .5f) / fine) / n * 2 - 1, (y + (j + .5f) / fine) / n * 2 - 1, o); val c = o[0].coerceIn(0f, 1f); pa += c * part; ps += o[1].coerceIn(0f, 1f) * part; pc += o[2] * part }
             a[y * n + x] = pa; s[y * n + x] = ps; w[y * n + x] = pc
         }
-        val out = ArrayList<Level>(); var size = n; val now = arrayOf(a, s, w)
+        return shrink(n, arrayOf(a, s, w))
+    }
+
+    private fun shrink(n: Int, now: Array<FloatArray>): List<Level> {
+        val out = ArrayList<Level>(); var size = n
         while (true) {
             fun pack(q: FloatArray) = ByteArray(size * size) { (q[it] * 255 + .5f).toInt().toByte() }
-            out.add(Level(size, pack(now[0]), pack(now[1]), pack(now[2]))); if (size <= 8) return out
+            out.add(Level(size, pack(now[0]), pack(now[1]), pack(now[2]))); if (size <= 8 || size and 1 == 1) return out
             val m = size / 2
             for (k in 0..2) { val b = now[k]; now[k] = FloatArray(m * m) { val i = (it / m) * 2 * size + (it % m) * 2; (b[i] + b[i + 1] + b[i + size] + b[i + size + 1]) / 4 } }
             size = m
@@ -45,7 +52,7 @@ class Sprite(private val n: Int = 128, private val f: (Float, Float, FloatArray)
     /** Very large prints get a finer picture; until that is ready the usual one does. */
     private fun grow(size: Float) {
         if (size < n * 1.5f || asked) return
-        asked = true; val to = 1024; helper.execute { levels = build(to) }
+        asked = true; val to = 1024; helper.execute { levels = build(to, f!!) }
     }
 
     companion object {

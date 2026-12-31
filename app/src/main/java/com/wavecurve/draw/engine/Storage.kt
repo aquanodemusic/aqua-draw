@@ -118,7 +118,7 @@ class Storage(val root: File) {
         val o = try { JSONObject(File(dir, "drawing.json").readText()) } catch (e: Exception) { return null }
         val doc = Document(dir, o.optString("name", "Drawing"))
         doc.paper = o.optInt("paper", Color.WHITE); doc.grain = o.optBoolean("grain"); doc.crinkle = o.optDouble("crinkle", 1.0).toFloat(); doc.grainSize = o.optDouble("grainSize", 1.0).toFloat(); doc.clear = o.optBoolean("clear"); o.optJSONObject("sky")?.let { try { doc.sky.fromJson(it) } catch (_: Exception) {} }
-        doc.nextLayerId = o.optInt("nextLayerId", 1); o.optJSONObject("pose")?.let { doc.pose.fromJson(it) }
+        doc.nextLayerId = o.optInt("nextLayerId", 1); o.optJSONObject("pose")?.let { doc.pose.fromJson(it) }; o.optJSONObject("face")?.let { doc.face.fromJson(it) }
         doc.unseen = o.optBoolean("unseen")
         o.optJSONObject("view")?.let {
             doc.view.cx = it.optDouble("cx", 0.0).toFloat(); doc.view.cy = it.optDouble("cy", 0.0).toFloat()
@@ -198,7 +198,7 @@ class Storage(val root: File) {
             .put("spiral", doc.spiral.toJson())
             .put("symmetry", JSONObject().put("mode", doc.symmetry.mode.ordinal).put("sectors", doc.symmetry.sectors).put("mirrored", doc.symmetry.mirrored).put("x", doc.symmetry.x.toDouble()).put("y", doc.symmetry.y.toDouble()))
             .put("layers", JSONArray().also { a -> for (l in doc.layers) a.put(JSONObject().put("id", l.id).put("name", l.name)
-                .put("visible", l.visible).put("locked", l.locked).put("clip", l.clip).put("alphaLock", l.alphaLock).put("opacity", l.opacity.toDouble()).put("blend", l.blend.name).also { j -> l.fill?.let { j.put("fill", it.toJson()) }; l.holes?.let { j.put("holes", it.id) } }) }).also { if (doc.pose.on) it.put("pose", doc.pose.toJson()) }
+                .put("visible", l.visible).put("locked", l.locked).put("clip", l.clip).put("alphaLock", l.alphaLock).put("opacity", l.opacity.toDouble()).put("blend", l.blend.name).also { j -> l.fill?.let { j.put("fill", it.toJson()) }; l.holes?.let { j.put("holes", it.id) } }) }).also { if (doc.pose.on) it.put("pose", doc.pose.toJson()); if (doc.face.on) it.put("face", doc.face.toJson()) }
         val json = o.toString(1).toByteArray()
         doc.changed = false
         pending.incrementAndGet()

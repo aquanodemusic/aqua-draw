@@ -21,6 +21,7 @@ import com.wavecurve.draw.engine.Smoother
 import com.wavecurve.draw.engine.StrokeEngine
 import com.wavecurve.draw.ui.Aero.dp
 import java.io.File
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -78,7 +79,7 @@ class CurveEditor(c: Context, private val curve: PressureCurve, private val onEd
 
 /** Paints a sample stroke with the real engine: light, firm, light. */
 object StrokeSample {
-    private val done = android.util.LruCache<String, Bitmap>(120)
+    private val done = android.util.LruCache<String, Bitmap>(230)
     private val work = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "samples").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -91,6 +92,7 @@ object StrokeSample {
         v.tag = key
         done.get(key)?.let { v.setImageBitmap(it); return }
         work.execute {
+            if (v.tag != key) return@execute   // something else is wanted by now
             val b = done.get(key) ?: render(Brush.all(Aero.d).first { it.id == brush.id }.apply { fromJson(state) }, color, w, h, maxSize).also { done.put(key, it) }
             main.post { if (v.tag == key) v.setImageBitmap(b) }
         }
@@ -117,12 +119,19 @@ object StrokeSample {
         if (brush.tip == com.wavecurve.draw.engine.Tip.BARK) brush.size = h * .42f
         if (brush.tip == com.wavecurve.draw.engine.Tip.GLOSS) brush.size = h * .34f
         if (brush.tip == com.wavecurve.draw.engine.Tip.PALM) brush.size = h * 1.05f
+        when (brush.tip) {
+            com.wavecurve.draw.engine.Tip.STAMP -> brush.size = h * when (brush.family) { com.wavecurve.draw.engine.Family.DRY, com.wavecurve.draw.engine.Family.THICK, com.wavecurve.draw.engine.Family.PAINT -> .62f; com.wavecurve.draw.engine.Family.SMALL -> if (brush.stamp!!.scatter > .5f) .42f else .72f; else -> .92f }
+            com.wavecurve.draw.engine.Tip.TONE, com.wavecurve.draw.engine.Tip.HATCH, com.wavecurve.draw.engine.Tip.WEB -> brush.size = h * .85f
+            com.wavecurve.draw.engine.Tip.MIX, com.wavecurve.draw.engine.Tip.FILTER, com.wavecurve.draw.engine.Tip.CLONE -> brush.size = h * .55f
+            else -> {}
+        }
         val e = StrokeEngine(doc)
         if (brush.tip.reworks || brush.erases) {
             // something to act on
             val under = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(under); val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
             if (brush.tip == com.wavecurve.draw.engine.Tip.MIRROR) { val q = Path(); q.moveTo(w * .08f, h * .5f); q.lineTo(w * .33f, h * .12f); q.lineTo(w * .47f, h * .34f); q.lineTo(w * .60f, h * .2f); q.lineTo(w * .86f, h * .5f); q.close(); c.drawPath(q, p); c.drawCircle(w * .82f, h * .2f, h * .09f, p) }
             else if (brush.tip == com.wavecurve.draw.engine.Tip.WARP) { for (k in 0..2) c.drawRect(w * .06f, h * (.25f + .22f * k), w * .94f, h * (.31f + .22f * k), p) }
+            else if (brush.tip == com.wavecurve.draw.engine.Tip.CLONE) { for (i in 0..4) { val t = i * 1.2566f - 1.5708f; c.drawCircle(w * .24f + h * .19f * cos(t), h * .5f + h * .19f * sin(t), h * .13f, p) }; e.shiftX = -w / 2; e.shiftY = 0 }
             else { var x = 0f; while (x < w) { c.drawRect(x, h * .2f, x + h * .11f, h * .8f, p); x += h * .24f } }
             Render.stamp(doc, l, android.graphics.Matrix(), RectF(0f, 0f, w.toFloat(), h.toFloat())) { it.drawBitmap(under, 0f, 0f, null) }
         }
@@ -138,6 +147,8 @@ object StrokeSample {
             brush.size = h * 1.4f; e.begin(l, brush, color, level = h * .54f); e.point(0f, h * .8f, 1f, 0f); e.point(w * .5f, h * .8f, 1f, 0f); e.point(w.toFloat(), h * .8f, 1f, 0f); e.end(); brush.size = size
             return Render.region(doc, RectF(0f, 0f, w.toFloat(), h.toFloat()), w, h, true)
         }
+        if (brush.tip == com.wavecurve.draw.engine.Tip.CLONE) { brush.size = h * .8f; e.begin(l, brush, color); for (i in 0..6) e.point(w * (.72f + .01f * i), h * .5f, 1f, 0f); e.end(); brush.size = size; return Render.region(doc, RectF(0f, 0f, w.toFloat(), h.toFloat()), w, h, true) }
+        if (brush.tip == com.wavecurve.draw.engine.Tip.SHAPE) { e.begin(l, brush, color); for (i in 0..60) { val t = i * .10472f; val r = 1 + .16f * sin(t * 3 + .6f); e.point(w * .5f + w * .30f * r * cos(t), h * .5f + h * .33f * r * sin(t), 1f, 0f) }; e.end(); return Render.region(doc, RectF(0f, 0f, w.toFloat(), h.toFloat()), w, h, true) }
         var ink = color
         if (brush.tip == com.wavecurve.draw.engine.Tip.CLOUD && Lch.of(color).l < .6f) { val q = Lch.of(color); ink = Lch(.70f, maxOf(q.c, .06f), q.h).argb() }   // bright enough to see the light on it
         if ((brush.tip == com.wavecurve.draw.engine.Tip.PALM || brush.tip == com.wavecurve.draw.engine.Tip.BARK) && Lch.of(color).l < .5f) { val q = Lch.of(color); ink = Lch(.52f, maxOf(q.c, .06f), q.h).argb() }
@@ -188,6 +199,7 @@ class TryPad(c: Context, private val brush: Brush, source: Smoother, private val
     private val warp = com.wavecurve.draw.engine.Warp(doc)
     private val mirrors get() = brush.tip == com.wavecurve.draw.engine.Tip.MIRROR
     private val kneads get() = brush.tip == com.wavecurve.draw.engine.Tip.WARP
+    private val works get() = brush.tip.reworks && !mirrors   // needs something to work on
 
     init { contentDescription = "Try the pen here"; clipToOutline = true; outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(12f)) } }
 
@@ -195,7 +207,7 @@ class TryPad(c: Context, private val brush: Brush, source: Smoother, private val
 
     override fun onDraw(c: Canvas) {
         back.setBounds(0, 0, width, height); back.draw(c)
-        if (kneads) { if (warp.active) { warp.tick(android.os.SystemClock.uptimeMillis()); warp.flush(); if (warp.restless || warp.pending) postInvalidateOnAnimation() } } else engine.flush()
+        if (kneads) { if (warp.active) { warp.tick(android.os.SystemClock.uptimeMillis()); warp.flush(); if (warp.restless || warp.pending) postInvalidateOnAnimation() } } else { engine.flush(); if (engine.pending) postInvalidateOnAnimation() }
         if (empty) { val s = dp(15); hint.setBounds(width / 2 - s, height / 2 - s, width / 2 + s, height / 2 + s); hint.draw(c) }
         Render.layer(doc, doc.layers[0], c, RectF(0f, 0f, width.toFloat(), height.toFloat()), 1f, p)
     }
@@ -220,6 +232,7 @@ class TryPad(c: Context, private val brush: Brush, source: Smoother, private val
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true); requestUnbufferedDispatch(e)
                 if (mirrors && empty) Render.stamp(doc, doc.layers[0], android.graphics.Matrix(), RectF(0f, 0f, width.toFloat(), height / 2f)) { q -> p.color = Aero.INK; for (k in 0..4) q.drawCircle(width * (.1f + .2f * k), height * (.34f - .07f * (k % 2)), height * .13f, p) }
+                if (works && empty) { Render.stamp(doc, doc.layers[0], android.graphics.Matrix(), RectF(0f, 0f, width.toFloat(), height.toFloat())) { q -> p.color = Aero.INK; for (k in 0..8) q.drawCircle(width * (.06f + .11f * k), height * (.5f + .16f * (k % 2 * 2 - 1)), height * .2f, p) }; engine.shiftX = dp(24); engine.shiftY = dp(9) }
                 empty = false; engine.begin(doc.layers[0], brush, color(), level = if (mirrors) height * .5f else Float.NaN); smoother.begin(e.x, e.y, pr(e.pressure), e.eventTime); engine.point(e.x, e.y, pr(e.pressure), 0f) }
             MotionEvent.ACTION_MOVE -> { for (i in 0 until e.historySize) smoother.move(e.getHistoricalX(i), e.getHistoricalY(i), pr(e.getHistoricalPressure(i)), e.getHistoricalEventTime(i), feed); smoother.move(e.x, e.y, pr(e.pressure), e.eventTime, feed) }
             MotionEvent.ACTION_UP -> { smoother.end(feed); engine.end() }

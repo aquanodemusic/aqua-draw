@@ -146,6 +146,8 @@ class Document(val dir: File, var name: String) {
     val bare get() = clear && !sky.on
     val sky = Backdrop()
     val pose = Pose()
+    /** The anime head to draw faces by. */
+    val face = Face()
     /** Every sheet that holds pixels. */
     val sheets: List<Layer> get() = layers.flatMap { listOfNotNull(it, it.holes) }
     var nextLayerId = 1
@@ -191,13 +193,15 @@ class Document(val dir: File, var name: String) {
         return b
     }
 
-    fun pixels(l: Layer, key: Long): Bitmap? = l.tiles[key]?.let { pixels(l, it) }
+    fun pixels(l: Layer, key: Long): Bitmap? = l.tiles[key]?.let { pixels(l, it) } ?: below?.invoke(key)
+    /** For sheets that lie over another picture for a while: what is to be found where they are empty. */
+    internal var below: ((Long) -> Bitmap?)? = null
 
     /** Tight bounds of everything visible, or null when the canvas is empty. */
-    fun contentBounds(): Rect? {
+    fun contentBounds(only: Layer? = null): Rect? {
         var out: Rect? = null
         for (l in layers) {
-            if (!l.visible || l.tiles.isEmpty()) continue
+            if (only != null && l !== only || !l.visible || l.tiles.isEmpty()) continue
             var x0 = Int.MAX_VALUE; var y0 = Int.MAX_VALUE; var x1 = Int.MIN_VALUE; var y1 = Int.MIN_VALUE
             for (t in l.tiles.values) {
                 x0 = minOf(x0, t.tx); y0 = minOf(y0, t.ty); x1 = maxOf(x1, t.tx); y1 = maxOf(y1, t.ty)

@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -32,10 +33,18 @@ import com.wavecurve.draw.ui.Aero.dp
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** The same code also makes the program for Windows, see the folder windows. */
+internal val WINDOWS = Build.MANUFACTURER == "Windows"
+/** Android hands a picture on to other apps, Windows shows the folder it lies in. */
+private val SHARE = if (WINDOWS) "Show" else "Share"
+/** Panels that one can go on drawing beside. */
+private val STAYING = setOf("pen", "color", "layers", "smooth", "lasso", "fill")
 
 class MainActivity : Activity(), CanvasView.Host {
 
@@ -58,9 +67,11 @@ class MainActivity : Activity(), CanvasView.Host {
     private var gallery: View? = null
     var panel: Panel? = null; private set
     private var panelId = ""
+    /** Makes the content of the open panel, for when its size has changed; and which panel is about to be filled. */
+    private var panelMake: ((Panel) -> Unit)? = null; private var filling = ""
     private var sheet: View? = null
 
-    private val main = Handler(Looper.getMainLooper())
+    internal val main = Handler(Looper.getMainLooper())
     private val work = Executors.newSingleThreadExecutor()
     private var tileBudget = 2048
     private var historyBudget = 128L shl 20
@@ -69,12 +80,14 @@ class MainActivity : Activity(), CanvasView.Host {
     var preset: Preset? = null
     private var browser: Browser? = null
     private var wantsBrowser = false
-    val faces: List<Typeface> by lazy { listOf(Aero.regular, Typeface.SERIF, Typeface.MONOSPACE, Typeface.create("casual", 0), Typeface.create("cursive", 0), Typeface.create("sans-serif-condensed", 0)) }
+    /** Fonts that were brought along; in [faces] they follow the [BUILT_IN] ones. */
+    val fonts by lazy { Fonts(java.io.File(filesDir, "fonts")) }
+    val faces: ArrayList<Typeface> by lazy { arrayListOf(Aero.regular, Typeface.SERIF, Typeface.MONOSPACE, Typeface.create("casual", 0), Typeface.create("cursive", 0), Typeface.create("sans-serif-condensed", 0)).also { l -> fonts.all.forEach { l.add(it.face) } } }
 
     // ---------------------------------------------------------------- lifecycle
 
     override fun onCreate(state: Bundle?) {
-        openPictures(this); super.onCreate(state)
+        openPictures(this); applicationContext.assets.let { from -> com.wavecurve.draw.engine.Stamps.open = { from.open(it) } }; super.onCreate(state)
         Poses.load(this); thread(isDaemon = true) { Dolls.load(applicationContext) }
         StrokeEngine.salt = System.nanoTime()
         Aero.init(this)
@@ -215,14 +228,14 @@ class MainActivity : Activity(), CanvasView.Host {
         ui.addView(zoomChip, FrameLayout.LayoutParams(WRAP_CONTENT, dp(30), Gravity.TOP or Gravity.START))
 
         // dock
-        brushB = IconButton(this, canvas.brush.icon, "Pens")
+        brushB = IconButton(this, R.drawable.ic_pen, "Pens").also { it.icon(look(canvas.brush)) }
         orb = Orb(this, canvas.color, "Color", 14.5f).apply { setOnClickListener { toggle("color") { colorPanel(this@MainActivity, it) } } }
         fun tool(t: Tool, v: IconButton): IconButton { toolButtons[t] = v; v.setOnClickListener { pickTool(t) }; return v }
         dock = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(4), dp(4), dp(4)); background = Glass(dp(26f)); Aero.shadow(this, 8f); isClickable = true }
         listOf(tool(Tool.BRUSH, brushB), tool(Tool.ERASER, IconButton(this, R.drawable.ic_eraser, "Eraser")), tool(Tool.FILL, IconButton(this, R.drawable.ic_fill, "Fill")), tool(Tool.LASSO, IconButton(this, R.drawable.ic_lasso, "Lasso")),
             tool(Tool.TEXT, IconButton(this, R.drawable.ic_text, "Text")), tool(Tool.PICK, IconButton(this, R.drawable.ic_pipette, "Pick a color from the canvas")), orb,
             IconButton(this, R.drawable.ic_smooth, "Line smoother").apply { setOnClickListener { toggle("smooth") { smoothPanel(this@MainActivity, it) } } },
-            IconButton(this, R.drawable.ic_perspective, "Perspective and mirror").apply { setOnClickListener { toggle("perspective") { guidesPanel(this@MainActivity, it) } } }
+            IconButton(this, R.drawable.ic_perspective, "Perspective, figures and filters").apply { setOnClickListener { openGuides() } }
         ).forEach { dock.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f)) }
 
         strip = FrameLayout(this).apply { clipChildren = false }
@@ -258,7 +271,43 @@ class MainActivity : Activity(), CanvasView.Host {
     }
 
     /** Room for content inside a panel. */
-    val panelContent: Int get() = (if (isLow()) dp(400) else min(ui.width - ui.paddingLeft - ui.paddingRight - dp(20), dp(480))) - dp(36)
+    val panelContent: Int get() = panelWide - dp(36)
+    private val panelWide: Int get() { return if (isLow()) dp(400) else min(ui.width - ui.paddingLeft - ui.paddingRight - dp(20), dp(480)) }
+    /** How much height for its content a panel has been given by hand, or 0. */
+    val panelHigh: Int get() = roomOf(filling.ifEmpty { panelId }).let { dp(it.high / it.zoom).toInt() }
+
+    // every panel keeps the size it was pulled to, and another one for a phone held sideways
+    private fun roomKey(id: String) = if (isLow()) "$id~" else id
+    private fun roomOf(id: String) = settings.rooms[roomKey(id)] ?: Room()
+
+    /** Shows a panel in the size it had last time. */
+    private fun show(p: Panel, id: String, make: (Panel) -> Unit): Sizer {
+        panel = p; panelId = id
+        // where hardly anything could be seen of it, nobody would know that it is open
+        settings.spots[spotKey()]?.let { if (it.gone > .5f) settings.spots[spotKey()] = it.inside() }
+        lateinit var s: Sizer
+        s = Sizer(this, p, roomOf(id), { panelWide }, { android.graphics.Rect(ui.paddingLeft, ui.paddingTop, ui.width - ui.paddingRight, ui.height - ui.paddingBottom) }, { x, y -> drop(s, x, y) }, { settings.spots.remove(spotKey()); seat(s); settings.save() }) { r -> if (r.plain) settings.rooms.remove(roomKey(id)) else settings.rooms[roomKey(id)] = r; settings.save(); refill(); if (canvas.frame != null) p.post { frameIntoView() } }
+        fill(p, id, make); seat(s); return s
+    }
+
+    // panels stand on the tool bar until somebody moves them; then all of them open where the last one was left
+    private fun spotKey() = if (isLow()) "~" else ""
+    private fun seat(s: Sizer) {
+        val to = settings.spots[spotKey()]; s.spot = to; val home: ViewGroup = if (to != null) ui else panelSpace; if (s.parent === home) return
+        (s.parent as? ViewGroup)?.removeView(s); s.elevation = if (to != null) dp(7f) else 0f   // above the buttons at the top, below what is being said
+        if (to != null) ui.addView(s, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) else panelSpace.addView(s, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+    }
+    /** A panel was let go at a point of the screen. Close to where it came from it snaps back into its place. */
+    private fun drop(s: Sizer, x: Float, y: Float) {
+        if (s.panel !== panel) return
+        val p = s.panel; val at = IntArray(2); panelSpace.getLocationInWindow(at); val cx = at[0] - ui.paddingLeft + panelSpace.width / 2f; val low = (at[1] - ui.paddingTop + panelSpace.height).toFloat()
+        val e = dp(4f); val hi = max(e, ui.width - ui.paddingLeft - ui.paddingRight - e - p.width); val deep = max(e, ui.height - ui.paddingTop - ui.paddingBottom - e - p.height)
+        if (abs(x + p.width / 2f - cx) < dp(24f) && abs(y - max(dp(83f), low - p.height)) < dp(24f)) settings.spots.remove(spotKey())
+        else settings.spots[spotKey()] = Spot(if (x < e - 1) (x - e) / p.width else if (x > hi + 1) 1 + (x - hi) / p.width else if (hi > e + 1) (x - e) / (hi - e) else .5f, y / Aero.d, if (y > deep + 1) (y - deep) / p.height else 0f)
+        seat(s); settings.save(); if (canvas.frame != null) p.post { frameIntoView() }
+    }
+    private fun fill(p: Panel, id: String, make: (Panel) -> Unit) { filling = id; try { p.narrow = panelWide < dp(330); make(p) } finally { filling = "" }; panelMake = make }
+    private fun refill() { val p = panel ?: return; refreshPanel(panelId, panelMake ?: return); p.requestLayout() }
 
     /** Between the bars where it fits; otherwise below them, and then only when there is something to reset. */
     private fun placeChip() {
@@ -313,8 +362,12 @@ class MainActivity : Activity(), CanvasView.Host {
     }
 
     fun useBrush(b: Brush) {
-        canvas.brush = b; settings.brush = b.id; brushB.icon(b.icon); preset = null; buildStrip()
+        canvas.brush = b; settings.brush = b.id; brushB.icon(look(b)); preset = null; buildStrip()
+        if (b.tip == Tip.CLONE && !canvas.cloneReady) say("Tap what should be copied")
     }
+
+    /** The picture of a pen for its button: an icon, or what its tip looks like. */
+    private fun look(b: Brush): android.graphics.drawable.Drawable = (if (b.icon == 0) b.stamp?.let { Stamps.icon(it, dp(26)) }?.let { android.graphics.drawable.BitmapDrawable(resources, it) } else null) ?: getDrawable(if (b.icon != 0) b.icon else R.drawable.ic_paintbrush)!!.mutate()
 
     fun usePreset(p: Preset) {
         val b = brushes.firstOrNull { it.id == p.brush } ?: return
@@ -378,6 +431,9 @@ class MainActivity : Activity(), CanvasView.Host {
         onRelease = { canvas.sizePreview = null }
     }
 
+    /** Makes the pen in use larger or smaller. */
+    fun resize(k: Float) { val b = activePen; b.size = (b.size * k).coerceIn(1f, b.maxSize); buildStrip(); canvas.invalidate() }
+
     fun useColor(c: Int, final: Boolean) {
         val v = c or (0xFF shl 24)
         canvas.color = v; settings.color = v; orb.color = v
@@ -396,31 +452,37 @@ class MainActivity : Activity(), CanvasView.Host {
 
     // ---------------------------------------------------------------- panels, sheets and notes
 
-    fun toggle(id: String, make: (Panel) -> Unit) {
+    /** The page behind the button for perspective that was open last. */
+    fun openGuides(swap: Boolean = false) = if (guide == EFFECTS) toggle("filter", swap) { filterPanel(this, it) } else toggle("perspective", swap) { guidesPanel(this, it) }
+
+    /** [swap]: it takes the place of another one that looks like a page of the same panel. */
+    fun toggle(id: String, swap: Boolean = false, make: (Panel) -> Unit) {
         val same = panelId == id && panel != null
+        if (same) (panel?.parent as? Sizer)?.let { if (it.tucked) { it.back(); return } }   // it is only out of sight
         closePanel()
         if (same || doc == null) return
         if (id != "fill" && id != "color") settle()
         val p = Panel(this, "", dp(if (id == "pen" || id == "layers") 440 else 400)) { closePanel() }
-        make(p)
-        panel = p; panelId = id
-        canvas.editPoints = id == "perspective" && guide != POSE; canvas.editPose = id == "perspective" && guide == POSE; canvas.editSky = id == "sky" || canvas.fillSky != null; undoable()
-        panelSpace.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        p.alpha = 0f; p.translationY = dp(18f); p.animate().alpha(1f).translationY(0f).setDuration(150).start()
+        canvas.watching = id == "filter"
+        val holder = show(p, id, make)
+        canvas.editPoints = id == "perspective" && guide < POSE; canvas.editPose = id == "perspective" && guide == POSE; canvas.editFace = id == "perspective" && guide == FACE; canvas.editSky = id == "sky" || canvas.fillSky != null; undoable()
+        if (!swap) { holder.alpha = 0f; holder.translationY = dp(18f); holder.animate().alpha(1f).translationY(0f).setDuration(150).start() }
     }
 
     /** Rebuilds the open panel in place, keeping its scroll position natural for short lists. */
     fun refreshPanel(id: String, make: (Panel) -> Unit) {
         val p = panel ?: return
         if (panelId != id) return
-        p.body.removeAllViews(); p.actions.removeAllViews(); p.tabs(null); p.pin(null); make(p)
+        p.body.removeAllViews(); p.actions.removeAllViews(); p.tabs(null); p.pin(null); fill(p, id, make)
     }
+
+    fun showing(id: String) = panel != null && panelId == id
 
     fun closePanel() {
         val p = panel ?: return; val was = panelId
         if (panelId == "color") settings.useColor(canvas.color)
-        hideKeyboard(); panelSpace.removeView(p); panel = null; panelId = ""; canvas.editPoints = false; canvas.editPose = false; canvas.editSky = canvas.fillSky != null; canvas.skyLayer = null; undoable()
-        if (was == "tone") endTone()
+        hideKeyboard(); (p.parent as? View)?.let { (it.parent as? ViewGroup)?.removeView(it) }; panel = null; panelId = ""; panelMake = null; canvas.editPoints = false; canvas.editPose = false; canvas.editFace = false; canvas.editSky = canvas.fillSky != null; canvas.skyLayer = null; undoable()
+        if (was == "pen") penFind = null; if (was == "tone") endTone(); if (was == "filter") { sieve.close(); canvas.watching = false }
         settings.save()
     }
 
@@ -451,18 +513,25 @@ class MainActivity : Activity(), CanvasView.Host {
         if (!stay) main.postDelayed(hideNote, if (action != null) 5200 else 2600)
     }
 
+    override fun onEffect(r: CanvasView.Revealed?) {
+        if (steep.busy) say("Still at work") else if (r != null) say("${r.name} was made for ${r.layer.name}", if (steep.recipe != null) "Make it here" else null) { steep.brew() }
+        else say("Choose an effect first", "Effects") { if (!showing("pen")) toggle("pen") { penPanel(this, it) } }
+    }
     override fun onMessage(s: String) { val l = doc?.activeLayer; if (s == LOCKED && l != null) say(s, "Unlock") { unlock(l) } else say(s) }
     private fun unlock(l: Layer) { val d = doc ?: return; if (l !in d.layers || !l.locked) return; settle(); d.history.push(Setting(true, false) { l.locked = it }); l.locked = false; d.active = d.layers.indexOf(l); afterChange(); refreshPanel("layers") { layersPanel(this, it) } }
 
     // ---------------------------------------------------------------- canvas callbacks
 
-    override fun onCanvasTouched() { if (panel != null && !(panelId == "fill" && settings.fillGradient) && panelId != "perspective" && panelId != "sky" && canvas.frame == null) closePanel(); hideKeyboard() }
+    /** A panel that has been moved out of the way stays open while one draws, unless it changes the drawing itself. */
+    private val stays get() = settings.spots[spotKey()] != null && panelId in STAYING
+    private val thumbs = Runnable { if (showing("layers") && !canvas.stroking) refreshPanel("layers") { layersPanel(this, it) } }
+    override fun onCanvasTouched() { if (panel != null && !stays && !(panelId == "fill" && settings.fillGradient) && panelId != "perspective" && panelId != "sky" && canvas.frame == null) closePanel(); hideKeyboard() }
 
     override fun onSkyColor(i: Int) { if (canvas.fillSky != null) { fillStop = if (fillStop == i) -1 else i; if (panelId == "fill") refreshPanel("fill") { fillPanel(this, it) } else toggle("fill") { fillPanel(this, it) }; return }; skyColor = if (skyColor == i) -1 else i; refreshPanel("sky") { skyPanel(this, it) } }
     override fun onSkyPulled() = skyChanged(this)
     override fun onFigure() { doc?.changed = true; historyChanged(); refreshPanel("perspective") { guidesPanel(this, it) } }
 
-    override fun onEdit(e: Edit) { settle(); doc?.history?.push(e) }
+    override fun onEdit(e: Edit) { settle(); doc?.history?.push(e); if (showing("layers")) { main.removeCallbacks(thumbs); main.postDelayed(thumbs, 500) } }
 
     override fun onNothing(x: Float, y: Float) {
         val d = doc ?: return; val s = d.selection
@@ -475,6 +544,9 @@ class MainActivity : Activity(), CanvasView.Host {
     private var live: Live? = null; private var shade: FloodFill.Shade? = null
     /** What the panel for colors says now. */
     var tone = Tone(); private set
+    val sieve = Sieve(this)
+    /** What G'MIC makes for the Filter pen. */
+    val steep = Sieve(this, true)
     private var toned: Live? = null; private var untoned: HashMap<Long, Bitmap?>? = null
     /** The darkest and the lightest tone of what would be recolored, before anything was done to it. */
     fun tones(): Pair<Float, Float> { span0?.let { return it }; val d = doc ?: return 0f to 1f; val l = d.activeLayer; val s = d.selection; return Duo.span(untoned ?: l.tiles.keys.filter { s?.outside(it) != true }.associateWith { d.pixels(l, it) }, s, l.fill?.takeIf { s == null }?.colors.orEmpty()).also { if (untoned != null) span0 = it } }
@@ -488,9 +560,10 @@ class MainActivity : Activity(), CanvasView.Host {
         live?.finish(); live = null; shade = null; fillStop = -1
         if (canvas.fillSky != null) { canvas.fillSky = null; canvas.editSky = panelId == "sky"; canvas.skyStop = -1; if (panelId == "fill") main.post { refreshPanel("fill") { fillPanel(this, it) } } }
         if (toned != null) endTone()
+        sieve.end()
     }
 
-    private fun follow(l: Layer, was: HashMap<Long, Bitmap?>, make: () -> (Long) -> Bitmap?) =
+    internal fun follow(l: Layer, was: HashMap<Long, Bitmap?>, make: () -> (Long) -> Bitmap?) =
         Live(doc!!, l, was, work, { android.graphics.Rect().also { canvas.visible().roundOut(it) } }, { canvas.invalidate(); soon() }, make)
 
     override fun onFillPulled() { live?.refresh() }
@@ -590,11 +663,11 @@ class MainActivity : Activity(), CanvasView.Host {
 
     override fun onPicked(color: Int, final: Boolean) {
         orb.color = color
-        if (final) { useColor(color, true); pickTool(Tool.BRUSH) }
+        if (final) { useColor(color, true); pickTool(Tool.BRUSH); refreshPanel("color") { colorPanel(this, it) } }
     }
 
-    /** While the movable figure is being posed, undo and redo are about its poses first. */
-    private val posed get() = doc?.pose?.takeIf { canvas.editPose && it.on && it.solid }
+    /** While the movable figure or the head is being changed, undo and redo are about that first. */
+    private val posed: Steps? get() = doc?.pose?.takeIf { canvas.editPose && it.on && it.solid } ?: doc?.face?.takeIf { canvas.editFace && it.on }
 
     fun undo() { settle(); if (canvas.busy || canvas.stroking || canvas.floating != null) return; if (posed?.undo() == true) { onFigure(); canvas.invalidate() } else { doc?.history?.undo(); afterChange() } }
     fun redo() { settle(); if (canvas.busy || canvas.stroking || canvas.floating != null) return; if (posed?.redo() == true) { onFigure(); canvas.invalidate() } else { doc?.history?.redo(); afterChange() } }
@@ -689,9 +762,43 @@ class MainActivity : Activity(), CanvasView.Host {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
         if (code == 1 && result == RESULT_OK) data?.data?.let { if (doc != null) importImage(it) else pendingImport = it }
+        if (code == 2 && result == RESULT_OK) importFonts(data?.clipData?.let { c -> List(c.itemCount) { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
+    }
+
+    // -- fonts of one's own
+
+    /** Called when there are other fonts than before. */
+    var onFonts: (() -> Unit)? = null
+
+    fun pickFonts() {
+        // file managers disagree about what a font is, so everything that could be one is offered
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).putExtra("android.content.extra.SHOW_ADVANCED", true)
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("font/*", "application/font-sfnt", "application/x-font-ttf", "application/x-font-otf", "application/x-font-opentype", "application/x-font-truetype", "application/vnd.ms-opentype", "application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        try { @Suppress("DEPRECATION") startActivityForResult(i, 2) } catch (e: Exception) { say("No file picker found") }
+    }
+
+    internal fun importFonts(from: List<Uri>) {
+        if (from.isEmpty()) return; faces.size; say("Loading…", stay = true)
+        work.execute {
+            val got = from.flatMap { u -> try { val name = contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: u.lastPathSegment ?: "font"
+                contentResolver.openInputStream(u)?.use { fonts.fetch(name, it) }.orEmpty() } catch (e: Exception) { emptyList() } }
+            main.post {
+                for (o in fonts.take(got)) faces.add(o.face)
+                if (got.isEmpty()) say("No usable font in there (.ttf, .otf or .zip)") else { settings.text.font = faces.size - fonts.all.size + fonts.all.indexOfFirst { it.file == got[0].file }; settings.save(); say(if (got.size == 1) got[0].name else "${got.size} fonts") }
+                onFonts?.invoke()
+            }
+        }
+    }
+
+    /** Takes a font away again. Text that was painted with it stays as it is. */
+    fun removeFont(o: Fonts.Own) {
+        val i = faces.size - fonts.all.size + fonts.all.indexOf(o); fonts.remove(o); faces.removeAt(i); val s = settings.text; if (s.font == i) s.font = 0 else if (s.font > i) s.font--
+        settings.save(); onFonts?.invoke()
     }
 
     private fun importImage(u: Uri) = importImage { ImageDecoder.createSource(contentResolver, u) }
+    /** A picture that lies in a file. */
+    fun importFile(f: File) { if (doc != null) importImage { ImageDecoder.createSource(f) } }
 
     private fun importImage(source: () -> ImageDecoder.Source) {
         say("Opening…", stay = true)
@@ -800,6 +907,15 @@ class MainActivity : Activity(), CanvasView.Host {
         d.history.push(Group(listOfNotNull(AddLayer(l, at), e))); q.on = false; afterChange()
     }
 
+    /** The head becomes lines in the pen color, on a layer of their own and without its shadows and construction. */
+    fun stampFace() {
+        val d = doc ?: return; val f = d.face; Heads.load(this); val s = Portrait().draw(f, f.unit, f.cx, f.cy, f.angle, null, max(f.unit * .0011f * f.line, .8f), false, 2f) ?: return
+        val l = d.newLayer("Face"); val at = d.above(d.active); d.layers.add(at, l); d.active = at; val m = android.graphics.Matrix(); s.on(m)
+        val ink = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { color = canvas.color or (0xFF shl 24) }
+        val e = Render.stamp(d, l, android.graphics.Matrix(), RectF(s.x, s.y, s.x + s.lines.width * s.size, s.y + s.lines.height * s.size)) { it.drawBitmap(s.lines, m, ink) }
+        d.history.push(Group(listOfNotNull(AddLayer(l, at), e))); f.on = false; afterChange()
+    }
+
     // ---------------------------------------------------------------- export
 
     private var viewBefore: FloatArray? = null
@@ -816,9 +932,7 @@ class MainActivity : Activity(), CanvasView.Host {
         canvas.frameRatio = 0f; canvas.frame = r
         setBars(false)
         val p = Panel(this, "Export", dp(400)) { endExport() }
-        exportPanel(this, p)
-        panel = p; panelId = "export"
-        panelSpace.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        show(p, "export") { exportPanel(this, it) }
         p.post { frameIntoView() }
     }
 
@@ -831,8 +945,7 @@ class MainActivity : Activity(), CanvasView.Host {
         val r = RectF(d.view.cx - canvas.width / 2f / d.view.zoom, d.view.cy - canvas.height / 2f / d.view.zoom, d.view.cx + canvas.width / 2f / d.view.zoom, d.view.cy + canvas.height / 2f / d.view.zoom)
         val long = max(r.width(), r.height()); val k = long.coerceIn(1000f, 2600f) / long; r.set(r.centerX() - r.width() * k / 2, r.centerY() - r.height() * k / 2, r.centerX() + r.width() * k / 2, r.centerY() + r.height() * k / 2)
         canvas.frameRatio = 0f; canvas.frame = r; canvas.looking = true; setBars(false); val t = SceneryTool(this); scenery = t; frameChanged = { t.changed(true) }
-        val p = Panel(this, "Scenery", dp(400)) { endScenery() }; panel = p; panelId = "scenery"; sceneryPanel(this, p)
-        panelSpace.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM)); p.post { frameIntoView(); t.changed() }
+        val p = Panel(this, "Scenery", dp(400)) { endScenery() }; show(p, "scenery") { sceneryPanel(this, it) }; p.post { frameIntoView(); t.changed() }
     }
 
     fun endScenery() { scenery?.end(); scenery = null; canvas.looking = false; endExport() }
@@ -877,12 +990,21 @@ class MainActivity : Activity(), CanvasView.Host {
         val r = canvas.frame ?: return; val p = panel ?: return
         val at = IntArray(2); p.getLocationInWindow(at)
         val gap = dp(26f); val low = isLow()
+        if (settings.spots[spotKey()] != null) { besidePanel(r, at[0].toFloat(), at[1].toFloat(), p.width, p.height, gap); return }
         val left = ui.paddingLeft + gap; val top = ui.paddingTop + gap
         val w = (if (low) at[0].toFloat() else canvas.width - ui.paddingRight.toFloat()) - gap - left
         val h = (if (low) canvas.height - ui.paddingBottom.toFloat() else at[1].toFloat()) - gap - top
         if (h < dp(80f) || w < dp(80f)) return
         val z = min(min(w / r.width(), h / r.height()), 8f)
         canvas.glide(r.centerX() + (canvas.width / 2f - (left + w / 2f)) / z, r.centerY() + (canvas.height / 2f - (top + h / 2f)) / z, z, 0f)
+    }
+
+    /** The same where the panel lies anywhere: on that side of it where the frame can be largest. */
+    private fun besidePanel(r: RectF, x: Float, y: Float, w: Int, h: Int, gap: Float) {
+        val a = RectF(ui.paddingLeft + gap, ui.paddingTop + gap, canvas.width - ui.paddingRight - gap, canvas.height - ui.paddingBottom - gap)
+        fun fit(q: RectF) = min(min(q.width() / r.width(), q.height() / r.height()), 8f)
+        val q = listOf(RectF(a.left, a.top, x - gap, a.bottom), RectF(x + w + gap, a.top, a.right, a.bottom), RectF(a.left, a.top, a.right, y - gap), RectF(a.left, y + h + gap, a.right, a.bottom)).filter { it.width() > dp(80f) && it.height() > dp(80f) }.maxByOrNull { fit(it) } ?: return
+        val z = fit(q); canvas.glide(r.centerX() + (canvas.width / 2f - q.centerX()) / z, r.centerY() + (canvas.height / 2f - q.centerY()) / z, z, 0f)
     }
 
     fun endExport() {
@@ -910,7 +1032,7 @@ class MainActivity : Activity(), CanvasView.Host {
             main.post {
                 canvas.busy = false; if (err != null) { say(err); return@post }
                 endExport(); val send = { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/vnd.adobe.photoshop").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }
-                say("Saved in Download/AquaDraw", if (share) null else "Share") { send() }; if (share) send()
+                say(if (WINDOWS) "Saved in Downloads\\AquaDraw" else "Saved in Download/AquaDraw", if (share) null else SHARE) { send() }; if (share) send()
             }
         }
     }
@@ -940,7 +1062,7 @@ class MainActivity : Activity(), CanvasView.Host {
                 val send = {
                     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if (png) "image/png" else "image/jpeg").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                 }
-                say("Saved", if (share) null else "Share") { send() }
+                say(if (WINDOWS) "Saved in Pictures\\AquaDraw" else "Saved", if (share) null else SHARE) { send() }
                 if (share) send()
             }
         }
@@ -955,7 +1077,7 @@ class MainActivity : Activity(), CanvasView.Host {
     // ---------------------------------------------------------------- drawings
 
     private val autosave = object : Runnable {
-        override fun run() { if (canvas.stroking || canvas.busy || canvas.floating != null) main.postDelayed(this, 700) else saveNow(false) { freeMemory(tileBudget) } }
+        override fun run() { if (canvas.stroking || canvas.drying || canvas.busy || canvas.floating != null) main.postDelayed(this, 700) else saveNow(false) { freeMemory(tileBudget) } }
     }
 
     fun saveNow(withThumb: Boolean, done: (() -> Unit)? = null) {
@@ -967,7 +1089,7 @@ class MainActivity : Activity(), CanvasView.Host {
     }
 
     private fun show(d: Document) {
-        live = null; shade = null; toned = null; untoned = null; span0 = null; tone = Tone(); canvas.fillSky = null
+        sieve.end(); steep.stop(); live = null; shade = null; toned = null; untoned = null; span0 = null; tone = Tone(); canvas.fillSky = null
         d.history.budget = historyBudget; d.history.onChange = { historyChanged() }
         canvas.show(d); settings.lastDrawing = d.dir.name; settings.save(); historyChanged()
         pendingImport?.let { pendingImport = null; importImage(it) }

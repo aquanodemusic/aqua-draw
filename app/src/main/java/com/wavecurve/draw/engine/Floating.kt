@@ -24,6 +24,8 @@ abstract class Floating {
     abstract val w: Float
     abstract val h: Float
     abstract fun draw(c: Canvas)
+    /** It only helps to draw and stays with the drawing, instead of being placed once. */
+    open val helper get() = false
 
     /** How far each corner (clockwise from the upper left) is pulled out of place, as shares of width and height. */
     val pull = FloatArray(8)
@@ -136,6 +138,9 @@ class FloatingText(var text: String, val style: TextStyle, var color: Int, priva
     override var w = 1f; private set
     override var h = 1f; private set
 
+    /** Room for strokes that reach out of their letters, as those of handwriting do. */
+    private var outX = 0f; private var outY = 0f
+
     init { rebuild() }
 
     fun rebuild() {
@@ -149,8 +154,13 @@ class FloatingText(var text: String, val style: TextStyle, var color: Int, priva
         val width = text.split('\n').maxOf { ceil(tp.measureText(it)) }.toInt().coerceAtLeast(1) + (px * 0.12f).toInt()
         val al = when (style.align) { 1 -> Layout.Alignment.ALIGN_CENTER; 2 -> Layout.Alignment.ALIGN_OPPOSITE; else -> Layout.Alignment.ALIGN_NORMAL }
         layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, width).setAlignment(al).setIncludePad(true).build()
-        w = width.toFloat(); h = layout.height.toFloat()
+        val lines = text.split('\n'); val r = android.graphics.Rect(); outX = 0f; outY = 0f
+        for ((i, s) in lines.withIndex()) {
+            if (s.isEmpty()) continue; tp.getTextBounds(s, 0, s.length, r); val k = if (i < layout.lineCount) i else layout.lineCount - 1; val y = layout.getLineBaseline(k)
+            outX = maxOf(outX, -r.left.toFloat(), r.right - tp.measureText(s) - px * .1f); outY = maxOf(outY, -(y + r.top).toFloat(), (y + r.bottom - layout.height).toFloat())
+        }
+        w = width + 2 * outX; h = layout.height + 2 * outY
     }
 
-    override fun draw(c: Canvas) = layout.draw(c)
+    override fun draw(c: Canvas) { c.save(); c.translate(outX, outY); layout.draw(c); c.restore() }
 }

@@ -41,6 +41,8 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
     interface Host {
         fun onCanvasTouched()
+        /** The Filter pen has no effect for this layer: none at all, or [r], which belongs to another one. */
+        fun onEffect(r: Revealed?)
         fun onEdit(e: Edit)
         /** [to]: where the color should have become the last one of the gradient, if the pen was drawn along. */
         fun onFillAt(x: Float, y: Float, to: FloatArray? = null)
@@ -80,6 +82,8 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     var color = 0xFF14202B.toInt()
     var tool = Tool.BRUSH; set(v) { field = v; hover = null; invalidate() }
     var fingerDraws = true
+    /** The drawing is only looked at: whatever touches it moves it, and a tap ends that. */
+    var watching = false
     var busy = false
 
     /** Image or text being placed; pen and fingers move it instead of drawing. */
@@ -107,8 +111,11 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     /** The mannequin can be moved while this is on. */
     var editPose = false; set(v) { field = v; if (!v) figure.grip = null; invalidate() }
     val figure by lazy { Figure(this) }
+    /** The same for the anime head. */
+    var editFace = false; set(v) { field = v; invalidate() }
+    private val bust by lazy { Bust(this) }
     /** What pen and fingers move instead of drawing. */
-    private val held: Floating? get() = floating ?: doc?.pose?.takeIf { editPose && it.on }
+    private val held: Floating? get() = floating ?: doc?.pose?.takeIf { editPose && it.on } ?: doc?.face?.takeIf { editFace && it.on }
     var skyStop = -1; set(v) { field = v; invalidate() }
     /** Shows the pen size in the middle of the screen while a size slider moves. */
     var sizePreview: Float? = null; set(v) { field = v; invalidate() }
@@ -142,8 +149,8 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     }
 
     fun show(d: Document) {
-        finishCopies(); cancelStroke(); floating = null; frame = null; fillSky = null; editSky = false; figure.forget()
-        doc = d; engine = StrokeEngine(d); piercer = StrokeEngine(d); piercing = false; skyLayer = null; warp = Warp(d); hover = null; shore = Float.NaN
+        finishCopies(); cancelStroke(); floating = null; frame = null; fillSky = null; editSky = false; figure.forget(); bust.forget()
+        doc = d; engine = StrokeEngine(d).apply { patient = true }; piercer = StrokeEngine(d); piercing = false; skyLayer = null; warp = Warp(d); hover = null; cloneAt = null; cloneBy = null; revealed = null; shore = Float.NaN
         invalidate(); host.onViewChanged()
     }
 
@@ -166,10 +173,11 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     override fun onDraw(c: Canvas) {
         val d = doc ?: return
         tick++
+        if (drying) { engine!!.flush(); if (engine!!.pending) postInvalidateOnAnimation() else post { dried() } }
         if (stroking && warping) { warp!!.tick(SystemClock.uptimeMillis()); warp!!.flush() }
         else if (stroking && !spanning) {
             if (shape == null) smoother.idle(SystemClock.uptimeMillis(), feed) else if (reshaped) redraw()
-            engine!!.flush(); if (piercing) piercer!!.flush()
+            engine!!.flush(); if (piercing) piercer!!.flush(); if (engine!!.pending) postInvalidateOnAnimation()
         }
         // see-through paper: the squares are not part of the picture, so nothing may mix with them
         val bare = d.bare
@@ -186,6 +194,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         if (stroking && shape == null && !spanning) drawTail(c)
         if (stroking && spins) drawCopies(c, doc!!.spiral)
         if (d.pose.on) drawPose(c, d.pose); if (!d.pose.on || !d.pose.solid) figure.sleep()
+        d.face.let { f -> if (f.on) bust.draw(c, f, sx(f.cx, f.cy), sy(f.cx, f.cy), f.unit * view.zoom, f.angle + view.angle) else bust.sleep() }
         drawPerspective(c, d.perspective)
         drawSymmetry(c, d.symmetry)
         if (d.spiral.on && d.spiral.aims) { val x = sx(d.spiral.x, d.spiral.y); val y = sy(d.spiral.x, d.spiral.y); if (editPoints) bead(c, x, y, dp(11.5f), p, grabbed == 31) else { p.shader = null; p.style = Paint.Style.FILL; p.color = Aero.AQUA; p.alpha = 150; c.drawCircle(x, y, dp(3f), p); p.alpha = 255 } }
@@ -193,7 +202,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         if (floating == null && frame == null) d.selection?.let { drawSelection(c, it) }
         drawLasso(c)
         if (mode == Mode.ALONG && travelled > dp(8f)) drawAlong(c)
-        held?.let { if (it is Pose && it.solid) figure.drawHandles(c, it.doll, sx(it.cx, it.cy), sy(it.cx, it.cy), it.unit * view.zoom, it.angle + view.angle) else drawFloating(c, it) }
+        held?.let { if (it is Pose && it.solid) figure.drawHandles(c, it.doll, sx(it.cx, it.cy), sy(it.cx, it.cy), it.unit * view.zoom, it.angle + view.angle) else if (it is Face) bust.drawHandles(c, sx(it.cx, it.cy), sy(it.cx, it.cy), it.unit * view.zoom) else drawFloating(c, it) }
         frame?.let { r -> scene?.let { b -> p.shader = null; p.alpha = 255; p.isFilterBitmap = true; c.drawBitmap(b, null, RectF(sx(r.left, r.top), sy(r.left, r.top), sx(r.right, r.bottom), sy(r.right, r.bottom)), p) }; drawFrame(c, r) }
         drawPointer(c)
         if (stroking && !spanning && (if (warping) warp!!.restless || warp!!.pending else shape == null && smoother.lag > 0.5f)) postInvalidateOnAnimation()
@@ -308,11 +317,13 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         if (l.locked) { host.onMessage(LOCKED); return false }
         if (!l.visible) { host.onMessage("Layer hidden"); return false }
         if (erase && l.keepsShape) { host.onMessage("Transparency locked"); return false }
-        val b = if (erase) eraser else brush
+        dried(); val b = if (erase) eraser else brush
+        if (b.tip == Tip.FILTER) { val r = revealed; if (if (r == null) awaiting else r.layer !== l) { host.onEffect(r); return false }; engine!!.reveal = r?.tiles }
+        if (b.tip == Tip.CLONE) { val q = cloneAt ?: return false; fresh = cloneBy == null; val by = cloneBy ?: intArrayOf(Math.round(q[0] - toX(e.getX(i), e.getY(i))), Math.round(q[1] - toY(e.getX(i), e.getY(i)))).also { cloneBy = it }; engine!!.shiftX = by[0]; engine!!.shiftY = by[1] }
         pressed = 0f; active = b; stroking = true; shape = null; trace.clear(); tracing = false; main.removeCallbacks(still)
         warping = b.tip == Tip.WARP; turns = d.symmetry.turns()
         penX = e.getX(i); penY = e.getY(i); startX = penX; startY = penY
-        spins = d.spiral.on && !b.erases && !b.tip.reworks && b.tip != Tip.MIRROR; spanning = spins && d.spiral.figure; drawn.clear()
+        spins = d.spiral.on && !b.erases && !b.tip.reworks && b.tip != Tip.MIRROR && !b.liquid; spanning = spins && d.spiral.figure; drawn.clear()
         if (spanning) { firmness.clear(); nibP = pressure(e, i, e.getPressure(i)); firmness.add(nibP); return true }
         if (warping) {
             val pr = pressure(e, i, e.getPressure(i)); nibX = penX; nibY = penY; nibP = pr; snapping = false
@@ -402,6 +413,8 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
                 unfold(o, evenly.takeIf { clean != null } ?: .55f, e); return
             }
         }
+        // watercolor goes on running for a while
+        engine!!.lift(); if (active?.liquid == true && engine!!.pending) { drying = true; invalidate(); return }
         val e = engine!!.end(); val holes = if (piercing) piercer!!.end() else null; piercing = false
         if (e != null && holes != null) host.onEdit(Group(listOf(e, holes))) else (e ?: holes)?.let { host.onEdit(it) } ?: host.onNothing(toX(penX, penY), toY(penX, penY))
         if (active?.tip == Tip.MIRROR) shoreSerial = doc!!.history.serial
@@ -420,8 +433,13 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     /** As many copies as fit into one picture of the screen, so that one sees them open up. */
     private val petal = object : Runnable { override fun run() { val u = unfolding ?: return; val t = SystemClock.uptimeMillis(); do u.next() while (!u.done && SystemClock.uptimeMillis() - t < 9); if (u.done) finishCopies() else postOnAnimation(this); invalidate() } }
 
-    /** Paints whatever copies are still missing at once. */
-    fun finishCopies() { val u = unfolding ?: return; unfolding = null; removeCallbacks(petal); while (!u.done) u.next(); busy = false; u.result()?.let { host.onEdit(it) } ?: host.onNothing(toX(penX, penY), toY(penX, penY)); invalidate() }
+    /** The pen has been lifted, but its watercolor still runs. */
+    var drying = false; private set
+    /** From now on it stays as it is. The next stroke can wet it again. */
+    private fun dried() { if (!drying) return; drying = false; val e = engine!!; e.end()?.let { host.onEdit(it) }; e.settled(); invalidate() }
+
+    /** Paints whatever copies are still missing at once, and stops what still runs. */
+    fun finishCopies() { dried(); val u = unfolding ?: return; unfolding = null; removeCallbacks(petal); while (!u.done) u.next(); busy = false; u.result()?.let { host.onEdit(it) } ?: host.onNothing(toX(penX, penY), toY(penX, penY)); invalidate() }
 
     private val petals = android.graphics.Path()
     /** Thin lines that show where the copies will be. */
@@ -455,13 +473,13 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         shapeNow!!.walk((b.size * b.curve(evenly) * .05f).coerceIn(1f, 10f)) { x, y -> e.point(x, y, evenly, tilt) }
     }
 
-    fun cancelStroke() { main.removeCallbacks(still); shape = null; if (stroking) { stroking = false; if (spanning) spanning = false else if (warping) warp!!.cancel() else { engine!!.cancel(); if (piercing) piercer!!.cancel(); piercing = false }; invalidate() } }
+    fun cancelStroke() { main.removeCallbacks(still); shape = null; if (stroking) { stroking = false; if (fresh && active?.tip == Tip.CLONE) cloneBy = null; if (spanning) spanning = false else if (warping) warp!!.cancel() else { engine!!.cancel(); if (piercing) piercer!!.cancel(); piercing = false }; invalidate() } }
 
     /** Bridges the gap between finished pixels and the pen so that drawing feels immediate. */
     private fun drawTail(c: Canvas) {
         val b = active ?: return; val e = engine!!
         if (warping) { for (t in turns) { val x = t.x(toX(nibX, nibY), toY(nibX, nibY)); val y = t.y(toX(nibX, nibY), toY(nibX, nibY)); ring(c, sx(x, y), sy(x, y), b.size * b.curve(nibP) * view.zoom / 2) }; return }
-        val soft = b.erases || b.tip.stamps || b.tip.reworks || b.tip == Tip.BARK || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.IRON || b.tip == Tip.NET || b.tip == Tip.SURF || b.tip == Tip.VEIL || b.tip.settles
+        val soft = b.erases || b.mate != null || b.liquid || b.tip.stamps || b.tip.reworks || b.tip == Tip.BARK || b.tip == Tip.GLOSS || b.tip == Tip.PALM || b.tip == Tip.HAIR || b.tip == Tip.OIL || b.tip == Tip.CONCRETE || b.tip == Tip.IRON || b.tip == Tip.NET || b.tip == Tip.SURF || b.tip == Tip.VEIL || b.tip == Tip.WEB || b.tip == Tip.SHAPE || b.tip.settles
         if (b.tip == Tip.MIRROR) turned(c) { p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = Aero.AQUA; p.alpha = 130; val y = shore * view.zoom + oy(); val s = visible(); c.drawLine(s.left * view.zoom + ox(), y, s.right * view.zoom + ox(), y, p); p.alpha = 255 }
         if (!soft && !(snapping && snapDir == null)) {
             p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
@@ -490,6 +508,26 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         p.style = Paint.Style.FILL
     }
 
+    // -- the clone pen: the place it was given first, and how far from the pen it looks
+    private var cloneAt: FloatArray? = null; private var cloneBy: IntArray? = null; private var fresh = false
+    /** The next tap chooses what the clone pen copies. */
+    fun aimClone() { cloneAt = null; cloneBy = null; invalidate() }
+    val cloneReady get() = cloneAt != null
+
+    /** A finished picture of a layer that the filter pen brings to light, instead of a filter of its own. */
+    class Revealed(val layer: Layer, val name: String, val tiles: Map<Long, android.graphics.Bitmap>)
+    var revealed: Revealed? = null
+    /** The Filter pen has been set to G'MIC, but no effect has been worked out yet. */
+    var awaiting = false
+
+    private fun drawSource(c: Canvas) {
+        if (tool != Tool.BRUSH || brush.tip != Tip.CLONE) return; val q = cloneAt ?: return; val by = cloneBy; val h = hover
+        val x = if (by != null && stroking) toX(nibX, nibY) + by[0] else if (by != null && h != null) toX(h[0], h[1]) + by[0] else q[0]; val y = if (by != null && stroking) toY(nibX, nibY) + by[1] else if (by != null && h != null) toY(h[0], h[1]) + by[1] else q[1]
+        val u = sx(x, y); val v = sy(x, y); val r = dp(9f); p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        for (n in 0..1) { p.strokeWidth = dp(if (n == 0) 3.4f else 1.5f); p.color = if (n == 0) 0xB3FFFFFF.toInt() else Aero.AQUA; c.drawLine(u - r, v, u + r, v, p); c.drawLine(u, v - r, u, v + r, p); c.drawCircle(u, v, r * .62f, p) }
+        p.style = Paint.Style.FILL
+    }
+
     private var hover: FloatArray? = null
     private var hoverErases = false
     private var pick: FloatArray? = null
@@ -505,12 +543,13 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
             p.color = color or (0xFF shl 24); c.drawArc(q[0] - r, y - r, q[0] + r, y + r, 0f, 180f, true, p)
             ring(c, q[0], q[1], dp(4f))
         }
+        if (floating == null && frame == null) drawSource(c)
         val h = hover ?: return
         if (stroking || floating != null || frame != null) return
         when (tool) {
             Tool.BRUSH, Tool.ERASER -> {
                 val b = if (tool == Tool.ERASER || hoverErases) eraser else brush
-                val r = b.size * (if (b.tip == Tip.WARP) .9f else 1f) * zoom / 2
+                val r = if (b.tip == Tip.SHAPE) 0f else b.size * (if (b.tip == Tip.WARP) .9f else 1f) * zoom / 2
                 if (r > dp(3f)) ring(c, h[0], h[1], r) else { p.color = if (b.erases) Aero.INK else color or (0xFF shl 24); p.style = Paint.Style.FILL; c.drawCircle(h[0], h[1], max(r, dp(1.2f)), p) }
             }
             else -> { p.color = Aero.t(0xB30A3350.toInt()); p.strokeWidth = dp(1.2f); val a = dp(7f); c.drawLine(h[0] - a, h[1], h[0] + a, h[1], p); c.drawLine(h[0], h[1] - a, h[0], h[1] + a, p) }
@@ -745,7 +784,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
     // ---------------------------------------------------------------- input
 
-    private enum class Mode { NONE, STROKE, PAN, PINCH, TAP, PICK, HANDLE, LASSO, ALONG, IGNORE }
+    private enum class Mode { NONE, AIM, STROKE, PAN, PINCH, TAP, PICK, HANDLE, LASSO, ALONG, IGNORE }
 
     private var mode = Mode.NONE
     private var grabbed = -1
@@ -771,7 +810,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
             MotionEvent.ACTION_MOVE -> move(e)
             MotionEvent.ACTION_POINTER_UP -> pointerUp(e)
             MotionEvent.ACTION_UP -> up(e)
-            MotionEvent.ACTION_CANCEL -> { cancelStroke(); pick = null; loop.clear(); if (figure.held >= 0) letGo(); mode = Mode.NONE; grabbed = -1; invalidate() }
+            MotionEvent.ACTION_CANCEL -> { cancelStroke(); pick = null; loop.clear(); if (figure.held >= 0) letGo(); bust.held = -1; mode = Mode.NONE; grabbed = -1; invalidate() }
         }
         return true
     }
@@ -786,6 +825,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         pointer = e.getPointerId(0)
         lastX = e.x; lastY = e.y; downX = e.x; downY = e.y; downTime = e.eventTime; travelled = 0f; fingers = 1
         grabbed = -1
+        if (watching) { mode = Mode.PAN; return }
         host.onCanvasTouched()
 
         // a hand resting on the glass while the pen is close by
@@ -793,6 +833,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
         held?.let { f ->
             if (f is Pose && f.solid) { figure.take(f.doll, e.x, e.y, sx(f.cx, f.cy), sy(f.cx, f.cy), f.unit * view.zoom, f.angle + view.angle); before = f.state; mode = Mode.HANDLE; invalidate(); return }
+            if (f is Face) { bust.take(e.x, e.y, sx(f.cx, f.cy), sy(f.cx, f.cy), f.unit * view.zoom); mode = Mode.HANDLE; invalidate(); return }
             val a = grips(f); val r = rotator(a)
             var best = dp(28f); grabbed = 9; if (bending == 2 && f !is Pose) { mode = Mode.HANDLE; return }
             fun near(i: Int, x: Float, y: Float) { val l = hypot(e.x - x, e.y - y); if (l < best) { best = l; grabbed = i } }
@@ -825,6 +866,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         val erase = button || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
         mode = when {
             erase || tool == Tool.ERASER -> if (startStroke(e, 0, true)) Mode.STROKE else Mode.IGNORE
+            tool == Tool.BRUSH && brush.tip == Tip.CLONE && cloneAt == null -> Mode.AIM
             tool == Tool.BRUSH -> if (startStroke(e, 0, false)) Mode.STROKE else Mode.IGNORE
             tool == Tool.PICK -> { sampleColor(e.x, e.y); Mode.PICK }
             tool == Tool.FILL && fillsAlong -> { loop.clear(); loop.add(toX(e.x, e.y)); loop.add(toY(e.x, e.y)); endX = e.x; endY = e.y; Mode.ALONG }
@@ -840,7 +882,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
         if (isPen(e.getToolType(0))) return   // a resting palm never interrupts the pen
         when (mode) {
             Mode.STROKE -> if (e.eventTime - downTime < 260 || travelled < dp(20f)) { cancelStroke(); startPinch(e) }
-            Mode.PAN, Mode.TAP, Mode.PINCH, Mode.IGNORE, Mode.PICK -> { pick = null; startPinch(e) }
+            Mode.PAN, Mode.TAP, Mode.AIM, Mode.PINCH, Mode.IGNORE, Mode.PICK -> { pick = null; startPinch(e) }
             Mode.LASSO, Mode.ALONG -> if (e.eventTime - downTime < 260 || travelled < dp(20f)) { loop.clear(); startPinch(e) }
             Mode.HANDLE -> if (held != null || frame != null) startPinch(e)
             else -> {}
@@ -848,7 +890,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
     }
 
     private fun startPinch(e: MotionEvent) {
-        if (figure.held >= 0) letGo()
+        if (figure.held >= 0) letGo(); bust.held = -1
         mode = Mode.PINCH
         if (e.pointerCount < 2) return
         pinchX = (e.getX(0) + e.getX(1)) / 2; pinchY = (e.getY(0) + e.getY(1)) / 2
@@ -888,7 +930,7 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
                 val nd = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)).coerceAtLeast(1f)
                 val na = atan2(e.getY(1) - e.getY(0), e.getX(1) - e.getX(0))
                 travelled += hypot(nx - pinchX, ny - pinchY) + abs(nd - pinchD)
-                val f = held; if (f is Pose) doc!!.changed = true
+                val f = held; if (f?.helper == true) doc!!.changed = true
                 if (f != null) {
                     val wx = toX(pinchX, pinchY); val wy = toY(pinchX, pinchY); val k = nd / pinchD; val r = na - pinchA
                     val dx = (f.cx - wx) * k; val dy = (f.cy - wy) * k
@@ -913,8 +955,15 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
 
     private fun handle(x: Float, y: Float) {
         val dx = dX(x - lastX, y - lastY); val dy = dY(x - lastX, y - lastY)
-        val f = held; if (f is Pose) doc!!.changed = true
-        if (f is Pose && f.solid) {
+        val f = held; if (f?.helper == true) doc!!.changed = true
+        if (f is Face) {
+            val cx = sx(f.cx, f.cy); val cy = sy(f.cx, f.cy)
+            when (bust.held) {
+                Figure.MOVE -> { f.cx += dx; f.cy += dy }
+                Figure.SIZE -> f.scale = (f.scale * hypot(x - cx, y - cy) / hypot(lastX - cx, lastY - cy).coerceAtLeast(1f)).coerceIn(.005f, 200f)
+                Figure.ORBIT -> if (travelled > dp(4f)) bust.turn(f, x - lastX, y - lastY, f.angle + view.angle)
+            }
+        } else if (f is Pose && f.solid) {
             val cx = sx(f.cx, f.cy); val cy = sy(f.cx, f.cy)
             when (figure.held) {
                 -1 -> {}
@@ -992,11 +1041,13 @@ class CanvasView(c: Context, private val host: Host) : View(c) {
             Mode.TAP -> if (hypot(e.x - downX, e.y - downY) < dp(24f)) { val x = toX(e.x, e.y); val y = toY(e.x, e.y); when (tool) { Tool.FILL -> host.onFillAt(x, y); Tool.LASSO -> host.onLassoAt(x, y); else -> host.onTextAt(x, y) } }
             Mode.LASSO -> { val far = if (lassoKind == LassoKind.FREE) travelled else min(abs(endX - downX), abs(endY - downY)) * 4; val q = lassoPath(); loop.clear(); if (far > dp(24f)) host.onLasso(q) else if (travelled < dp(12f)) host.onLassoCleared() }
             Mode.ALONG -> { val x = loop[0]; val y = loop[1]; loop.clear(); host.onFillAt(x, y, if (hypot(e.x - downX, e.y - downY) > dp(14f)) floatArrayOf(toX(e.x, e.y), toY(e.x, e.y)) else null) }
+            Mode.PAN -> if (watching && travelled < dp(8f)) host.onCanvasTouched()
+            Mode.AIM -> { cloneAt = floatArrayOf(toX(e.x, e.y), toY(e.x, e.y)); cloneBy = null; host.onMessage("Now paint where the copy should go") }
             Mode.PICK -> { sampleColor(e.x, e.y); pick = null; host.onPicked(pickColor, true) }
-            Mode.PINCH -> if (held is Pose) host.onFigure() else if (e.eventTime - downTime < 320 && travelled < dp(16f) && held == null && frame == null) {
+            Mode.PINCH -> if (held?.helper == true) host.onFigure() else if (e.eventTime - downTime < 320 && travelled < dp(16f) && held == null && frame == null) {
                 if (fingers == 2) host.onUndoGesture(false) else if (fingers == 3) host.onUndoGesture(true)
             }
-            Mode.HANDLE -> if (figure.held >= 0) letGo() else if (held is Pose) host.onFigure() else if (grabbed in 40..59 && travelled < dp(8f)) host.onSkyColor(grabbed - 40) else if (grabbed >= 40) { if (fillSky != null) host.onFillPulled() else host.onSkyPulled() } else if (floating != null && grabbed == 9 && travelled < dp(8f) && e.eventTime - downTime < 300) {
+            Mode.HANDLE -> if (figure.held >= 0) letGo() else if (held?.helper == true) { bust.held = -1; host.onFigure(); invalidate() } else if (grabbed in 40..59 && travelled < dp(8f)) host.onSkyColor(grabbed - 40) else if (grabbed >= 40) { if (fillSky != null) host.onFillPulled() else host.onSkyPulled() } else if (floating != null && grabbed == 9 && travelled < dp(8f) && e.eventTime - downTime < 300) {
                 val a = corners(floating!!); val r = RectF(a[0], a[1], a[0], a[1]); for (i in 1 until 4) r.union(a[i * 2], a[i * 2 + 1])
                 if (r.contains(e.x, e.y)) host.onFloatingTapped()
             }

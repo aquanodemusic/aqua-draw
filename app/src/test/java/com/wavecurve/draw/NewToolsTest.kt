@@ -32,6 +32,8 @@ class NewToolsTest {
     private fun near(a: Int, b: Int, by: Int = 6) = abs(Color.red(a) - Color.red(b)) <= by && abs(Color.green(a) - Color.green(b)) <= by && abs(Color.blue(a) - Color.blue(b)) <= by
     private fun circle(x: Float, y: Float, r: Float) = Path().apply { addCircle(x, y, r, Path.Direction.CW) }
 
+    @org.junit.Before fun tips() { Stamps.open = { RuntimeEnvironment.getApplication().assets.open(it) } }
+
     @Test fun everyPenStaysInsideTheSelection() {
         for (b in brushes) {
             val d = doc(); disc(d, d.activeLayer, 300f, 300f, 260f, 0xFF3388CC.toInt()); val before = Render.region(d, RectF(0f, 0f, 700f, 700f), 700, 700, true)
@@ -40,7 +42,7 @@ class NewToolsTest {
             else { val e = StrokeEngine(d); e.begin(d.activeLayer, b, Color.RED, level = if (b.tip == Tip.MIRROR) 290f else Float.NaN); for (i in 0..40) { e.point(120f + i * 9, 300f + 30 * sin(i / 5f), 1f, 0f); if (i % 4 == 0) e.flush() }; e.end()?.let { d.history.push(it) } }
             val now = Render.region(d, RectF(0f, 0f, 700f, 700f), 700, 700, true); var inside = 0
             for (y in 0 until 700 step 2) for (x in 0 until 700 step 2) { val far = hypot(x + .5f - 300, y + .5f - 300); val same = before.getPixel(x, y) == now.getPixel(x, y); if (far > 92) assertTrue("${b.id} at $x $y", same) else if (!same) inside++ }
-            if (b.tip != Tip.BLUR && b.tip != Tip.SMUDGE && b.tip != Tip.WARP && b.tip != Tip.MIRROR) assertTrue("${b.id} paints inside", inside > 100)
+            if (b.tip != Tip.BLUR && b.tip != Tip.SMUDGE && b.tip != Tip.WARP && b.tip != Tip.MIRROR && b.tip != Tip.FILTER && b.tip != Tip.CLONE && b.id != "k_blender") assertTrue("${b.id} paints inside", inside > 100)
         }
     }
 
@@ -58,7 +60,7 @@ class NewToolsTest {
 
     /** Watercolor brush, Soft watercolor, Canvas oil, Liquid liner, Soft pencil, Sprinkles, Water stains, Glow and Splashes. */
     @Test fun ninePensForWetAndDryPaint() {
-        assertEquals("as many as the readme says", 51, brushes.count { !it.erases })
+        assertEquals("as many as the readme says", 99, brushes.count { !it.erases })
         for (id in listOf("veil", "wash", "canvas", "liner", "lead", "sprinkle", "stain", "glow", "splash")) for (size in listOf(14f, 150f, 900f)) {
             val d = doc(); val b = brushes.first { it.id == id }; b.reset(1f); b.size = size; val e = StrokeEngine(d); val t = System.nanoTime(); e.begin(d.activeLayer, b, 0xFF1878A8.toInt()); for (i in 0..40) { e.point(200f + i * 15, 300f + 40 * sin(i / 6f), .9f, 0f); if (i % 5 == 0) e.flush() }; val done = e.end(); assertNotNull("$id $size", done); println("PEN $id $size ${(System.nanoTime() - t) / 1000000} ms")
             val p = Render.region(d, RectF(0f, 0f, 1000f, 600f), 500, 300, true); val px = IntArray(500 * 300).also { p.getPixels(it, 0, 500, 0, 0, 500, 300) }; assertTrue("$id $size shows", px.maxOf { it ushr 24 } > (if (id == "veil") 30 else 45)); done!!.undo(d); assertEquals("$id is taken back", 0, d.activeLayer.tiles.size); b.reset(1f)
