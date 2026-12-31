@@ -2,7 +2,7 @@
 
 AquaDraw is a simple but versatile drawing app for Android 11 and newer and for Windows 10 and newer, with an infinite canvas, so you never reach an edge while you draw. It contains 99 brushes from ballpoint pens to clouds, grass, foliage, impasto and screentones. Image import, Filters, Deform brushes, Gradients, Alpha Masks, Lasso Editing, animated watercolor brushes, a 3d pose mannequin, an anime face helper and randomly generatable 3d scenes give you great creative freedom.
 
-AquaDraw borrows a few brushes and effects from the similarly Open Source [Krita Drawing App](https://github.com/kde/krita).
+AquaDraw borrows a few brushes and effects from tools such as the similarly Open Source [Krita Drawing App](https://github.com/kde/krita), see credits below.
 
 It never collects any data and never connects to the internet - it needs no user licenses and simply works. It saves your drawing while you work, can export any region you like and supports the PSD file format to export all layers. It comes with three example paintings in the gallery accessible in the top left.
 
